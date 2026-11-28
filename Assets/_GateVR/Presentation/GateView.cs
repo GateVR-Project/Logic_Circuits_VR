@@ -246,10 +246,7 @@ namespace GateVR.Presentation
 
         private static void OrientLabel(Transform plate)
         {
-            Camera camera = Camera.main;
-            Vector3 user = camera != null
-                ? camera.transform.position
-                : plate.position + new Vector3(0f, 0.4f, -1.2f);
+            Vector3 user = new Vector3(0f, 2f, -0.65f);
             Vector3 towardUser = user - plate.position;
             towardUser.y = 0f;
             if (towardUser.sqrMagnitude < 0.0001f)

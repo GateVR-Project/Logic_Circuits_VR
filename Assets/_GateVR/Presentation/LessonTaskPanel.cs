@@ -32,6 +32,7 @@ namespace GateVR.Presentation
         private int _taskCount = 3;
         private int _moduleGeneration;
         private float _moduleExtra;
+        private bool _anchored;
 
         private LessonTaskPanel(
             RectTransform canvas,
@@ -91,8 +92,6 @@ namespace GateVR.Presentation
             DestroyIfPresent(canvas, "Btn_Entendido");
             DestroyIfPresent(canvas, "Txt_GateSelector");
             DestroyIfPresent(canvas, "LessonTasks");
-
-            Place(canvas);
 
             Image surface = CreateStretch(canvas, "PanelSurface", new Color(0.07f, 0.1f, 0.15f, 0.96f));
             surface.raycastTarget = true;
@@ -199,6 +198,7 @@ namespace GateVR.Presentation
             panel.RememberNav("Aplicación Real", application);
             panel.RememberNav("Diagnóstico", diagnosis);
             panel.Resize(3);
+            panel.AnchorOnce();
             return panel;
         }
 
@@ -369,8 +369,34 @@ namespace GateVR.Presentation
                 box.center = Vector3.zero;
                 box.size = new Vector3(Width, height, 20f);
             }
+        }
 
-            Place(_canvas);
+        /// <summary>
+        /// Coloca el panel una sola vez, a la derecha de la mesa.
+        /// Los refrescos de tareas solo cambian el tamaño y el texto.
+        /// </summary>
+        private void AnchorOnce()
+        {
+            if (_anchored || _canvas == null)
+                return;
+
+            const float tableRightEdge = 1f;
+            const float sideClearance = 0.16f;
+            float width = Width * 0.00115f;
+            Vector3 position = new Vector3(tableRightEdge + sideClearance + width * 0.5f, 1.32f, -0.02f);
+            _canvas.position = position;
+            _canvas.rotation = Quaternion.LookRotation(FacingYaw(position), Vector3.up);
+            _anchored = true;
+        }
+
+        private static Vector3 FacingYaw(Vector3 panelPosition)
+        {
+            Vector3 initialUser = new Vector3(0f, 2f, -0.65f);
+            Vector3 away = panelPosition - initialUser;
+            away.y = 0f;
+            if (away.sqrMagnitude < 0.0001f)
+                return Vector3.right;
+            return away.normalized;
         }
 
         private GameObject CreateRow(TaskStatus task)
@@ -469,43 +495,6 @@ namespace GateVR.Presentation
             statusElement.flexibleWidth = 0f;
             statusElement.preferredHeight = 56f;
             return row;
-        }
-
-        private static void Place(RectTransform canvas)
-        {
-            Camera camera = Camera.main;
-            Vector3 right = camera != null ? camera.transform.right : Vector3.right;
-            right.y = 0f;
-            if (right.sqrMagnitude < 0.001f)
-                right = Vector3.right;
-            right.Normalize();
-
-            float tableEdge = 1f;
-            GameObject mesa = GameObject.Find("Mesa");
-            if (mesa != null)
-            {
-                Renderer renderer = mesa.GetComponent<Renderer>();
-                if (renderer != null)
-                    tableEdge = Mathf.Max(Mathf.Abs(renderer.bounds.min.x), Mathf.Abs(renderer.bounds.max.x));
-            }
-
-            float width = Mathf.Abs(canvas.sizeDelta.x * canvas.lossyScale.x);
-            if (width < 0.2f)
-                width = Width * 0.00115f;
-
-            // El borde cercano del panel queda 12 cm fuera de la mesa,
-            // para no tapar el LED ni el extremo derecho de la placa.
-            float center = tableEdge + 0.12f + width * 0.5f;
-            Vector3 position = right * center;
-            position.y = 1.22f;
-            position.z = 0.02f;
-            canvas.position = position;
-            if (camera == null)
-                return;
-
-            Vector3 away = position - camera.transform.position;
-            if (away.sqrMagnitude > 0.001f)
-                canvas.rotation = Quaternion.LookRotation(away, Vector3.up);
         }
 
         private static RectTransform CreateSection(RectTransform parent, string name, float height, Color color)
