@@ -59,6 +59,8 @@ namespace GateVR.Presentation
         private bool _configuring;
         private bool _practiceOpen;
         private bool _showingWelcome = true;
+        private bool _orienting;
+        private int _orientationStep;
         private SessionTrackingService _tracker;
         private readonly Dictionary<string, LessonTaskState> _taskStates = new Dictionary<string, LessonTaskState>();
         private bool _metricsReady;
@@ -208,8 +210,8 @@ namespace GateVR.Presentation
             HighlightSelectedGate();
             RefreshWiring();
             RefreshProgressUi();
-            ShowWelcome();
             EnsureImmersion();
+            BeginOrientation();
         }
 
         private void EnsureImmersion()
@@ -221,6 +223,7 @@ namespace GateVR.Presentation
                 immersion = host.AddComponent<LabImmersion>();
             }
 
+            immersion.Attach(this);
             immersion.Begin();
         }
 
@@ -239,6 +242,9 @@ namespace GateVR.Presentation
                 SetFeedback("La estación no tiene compuertas activas.", errorColor);
                 return;
             }
+
+            if (OrientationInProgress())
+                return;
 
             if (!_practiceOpen)
                 OpenTrackedPractice();
@@ -280,14 +286,39 @@ namespace GateVR.Presentation
             ApplyGate(type, true);
         }
 
+        public void FocusStation(GateView station)
+        {
+            if (station == null)
+                return;
+
+            for (int i = 0; i < _modules.Count; i++)
+            {
+                if (_modules[i] != station)
+                    continue;
+
+                FocusModule(i);
+                return;
+            }
+        }
+
         public void RecordImmersion(SessionEventType type, string detail)
         {
+            if (_orienting)
+            {
+                if (type == SessionEventType.GateGrabbed)
+                    CompleteOrientationStep(2);
+                return;
+            }
+
             if (_practiceOpen && _tracker != null)
                 _tracker.Record(type, detail);
         }
 
         public void SelectListedExercise()
         {
+            if (OrientationInProgress())
+                return;
+
             IReadOnlyList<PracticeExercise> exercises = _session.Exercises;
             int index = 0;
             for (int i = 0; i < exercises.Count; i++)
@@ -316,6 +347,9 @@ namespace GateVR.Presentation
 
         public void SelectNextExercise()
         {
+            if (OrientationInProgress())
+                return;
+
             if (!developmentFreeNavigation && !_progress.IsPracticeComplete)
             {
                 SetFeedback("Completa las tareas de esta práctica para avanzar.", hintColor);
@@ -392,6 +426,12 @@ namespace GateVR.Presentation
 
         public void ResetPractice()
         {
+            if (_orienting)
+            {
+                BeginOrientation();
+                return;
+            }
+
             ConfigureStation(_session.CurrentExercise, true);
             _progress.NoteCircuitReset();
             RefreshWiring();
@@ -466,6 +506,9 @@ namespace GateVR.Presentation
 
         private void OpenModule(string moduleName)
         {
+            if (OrientationInProgress())
+                return;
+
             for (int i = 0; i < _session.Exercises.Count; i++)
             {
                 PracticeExercise exercise = _session.Exercises[i];
@@ -524,9 +567,14 @@ namespace GateVR.Presentation
             RefreshViews();
             if (studentChoice && target.Node != null)
             {
-                _progress.NoteManualGate(target.Node.GateName);
-                if (_practiceOpen && !_configuring && _tracker != null)
-                    _tracker.ChangeGate(target.Node.GateName);
+                if (_orienting)
+                    CompleteOrientationStep(2);
+                else
+                {
+                    _progress.NoteManualGate(target.Node.GateName);
+                    if (_practiceOpen && !_configuring && _tracker != null)
+                        _tracker.ChangeGate(target.Node.GateName);
+                }
             }
 
             if (!_configuring)
@@ -584,6 +632,12 @@ namespace GateVR.Presentation
 
         private void NoteStudentSwitch(string port)
         {
+            if (_orienting)
+            {
+                CompleteOrientationStep(1);
+                return;
+            }
+
             _progress.NoteManualSwitch(port);
             RefreshProgressUi();
             if (_practiceOpen && !_configuring && _tracker != null)
@@ -618,7 +672,8 @@ namespace GateVR.Presentation
                 return;
 
             var structure = _session.InspectStructure(nodeA, nodeB, station, bulb);
-            _progress.NoteWiring(structure.IsValid);
+            if (!_orienting)
+                _progress.NoteWiring(structure.IsValid);
         }
 
         private void RefreshProgressUi()
@@ -640,6 +695,12 @@ namespace GateVR.Presentation
 
         private void ShowCurrentExercise()
         {
+            if (_orienting)
+            {
+                ShowOrientationStep();
+                return;
+            }
+
             PracticeExercise exercise = _session.CurrentExercise;
             ShowPracticeTexts();
 
@@ -1245,14 +1306,11 @@ namespace GateVR.Presentation
             HighlightSelectedGate();
         }
 
-        public void BeginPracticeFromWelcome()
-        {
-            OpenTrackedPractice();
-            SetFeedback("Fundamentos listo. Conecta el circuito y pulsa Comprobar.", hintColor);
-        }
-
         public void SelectPreviousExercise()
         {
+            if (OrientationInProgress())
+                return;
+
             IReadOnlyList<PracticeExercise> exercises = _session.Exercises;
             int index = 0;
             for (int i = 0; i < exercises.Count; i++)
@@ -1294,22 +1352,166 @@ namespace GateVR.Presentation
             Paint(Extra("Desconectar"), connector.DisconnectMode);
         }
 
-        private void ShowWelcome()
+        public void BeginOrientation()
         {
+            _orienting = true;
             _showingWelcome = true;
-            Button begin = Extra("Comenzar");
-            if (begin != null)
-                begin.gameObject.SetActive(true);
+            _practiceOpen = false;
+            _orientationStep = 1;
+            if (_tracker != null)
+                _tracker.CloseOpenAttempt();
+            _session.SelectExercise("and-01");
+            _progress.Load(_session.CurrentExercise);
+            ConfigureStation(_session.CurrentExercise, true);
+        }
 
+        public void BeginPracticeFromWelcome()
+        {
+            if (_orienting && _orientationStep >= 4)
+            {
+                FinishOrientation();
+                return;
+            }
+
+            if (_orienting)
+            {
+                ShowOrientationStep();
+                return;
+            }
+
+            BeginOrientation();
+        }
+
+        private void FinishOrientation()
+        {
+            _orienting = false;
+            _showingWelcome = false;
+            _orientationStep = 0;
+            ClearOrientationCues();
+            _session.SelectExercise("and-01");
+            _progress.Load(_session.CurrentExercise);
+            ConfigureStation(_session.CurrentExercise, true);
+            OpenTrackedPractice();
             SetFeedback(
-                "1. Apunta con el rayo y pulsa el gatillo.\n"
-                + "2. Elige una salida y después una entrada.\n"
-                + "3. Acciona A y B.\n"
-                + "4. Pulsa Comprobar.\n"
-                + "5. Cancelar suelta la salida. Desconectar quita un cable al tocar su entrada.\n"
-                + "6. La bandeja aplica una compuerta a la estación enfocada. Elegir abre otra práctica sin usar Siguiente.\n"
-                + "Pulsa Comenzar para abrir Fundamentos.",
+                "Fundamentos listo. El circuito de orientación quedó limpio y no entra en las métricas. Pulsa Orientación para repetirla.",
                 hintColor);
+        }
+
+        private void ShowOrientationStep()
+        {
+            ClearOrientationCues();
+            Button begin = Extra("Comenzar");
+            bool lastStep = _orientationStep >= 4;
+            SetButtonLabel(begin, lastStep ? "Comenzar" : "Orientación");
+            if (begin != null)
+                begin.gameObject.SetActive(lastStep);
+
+            if (titleText != null)
+                titleText.text = "Orientación";
+            if (objectiveText != null)
+                objectiveText.text = "Aprende a interactuar, seleccionar, manipular y conectar antes de la primera práctica.";
+            if (conditionText != null)
+                conditionText.text = "Paso " + Mathf.Clamp(_orientationStep, 1, 4) + " de 4";
+            if (_tasks != null)
+                _tasks.SetModule("Orientación");
+
+            if (_orientationStep <= 1)
+            {
+                if (switchA != null)
+                    switchA.SetTutorialCue(true);
+                SetFeedback("Paso 1 de 4. Interacción: apunta al interruptor A, el resaltado, y pulsa el gatillo para accionarlo.", hintColor);
+                return;
+            }
+
+            if (_orientationStep == 2)
+            {
+                LabImmersion immersion = FindAnyObjectByType<LabImmersion>();
+                if (immersion != null)
+                    immersion.SetInventoryCue(true);
+                SetFeedback("Paso 2 de 4. Selección y manipulación: elige una compuerta resaltada de la bandeja con el rayo, o agárrala con Grip.", hintColor);
+                return;
+            }
+
+            if (_orientationStep == 3)
+            {
+                SetPinCue(true);
+                SetFeedback("Paso 3 de 4. Conexión: elige la salida resaltada y después la entrada resaltada.", hintColor);
+                return;
+            }
+
+            if (led != null)
+                led.SetTutorialCue(true);
+            string result = led != null && led.Node != null && led.Node.IsLit
+                ? "El LED está encendido."
+                : "El LED está apagado.";
+            SetFeedback("Paso 4 de 4. " + result + " Esa es la señal del circuito. Pulsa Comenzar para abrir Fundamentos.", hintColor);
+        }
+
+        private void CompleteOrientationStep(int step)
+        {
+            if (!_orienting || _orientationStep != step)
+                return;
+
+            _orientationStep++;
+            ShowOrientationStep();
+        }
+
+        private bool OrientationInProgress()
+        {
+            if (!_orienting)
+                return false;
+
+            ShowOrientationStep();
+            return true;
+        }
+
+        private void ClearOrientationCues()
+        {
+            if (switchA != null)
+                switchA.SetTutorialCue(false);
+            if (switchB != null)
+                switchB.SetTutorialCue(false);
+            if (led != null)
+                led.SetTutorialCue(false);
+            SetPinCue(false);
+            LabImmersion immersion = FindAnyObjectByType<LabImmersion>();
+            if (immersion != null)
+                immersion.SetInventoryCue(false);
+        }
+
+        private void SetPinCue(bool active)
+        {
+            if (switchA != null)
+            {
+                OutputPinView[] outputs = switchA.GetComponentsInChildren<OutputPinView>(true);
+                for (int i = 0; i < outputs.Length; i++)
+                {
+                    if (outputs[i] != null)
+                        outputs[i].SetSelected(active);
+                }
+            }
+
+            GateView gate = _focused != null ? _focused : activeGate;
+            if (gate == null)
+                return;
+
+            InputPinView[] inputs = gate.GetComponentsInChildren<InputPinView>(true);
+            for (int i = 0; i < inputs.Length; i++)
+            {
+                InputPinView input = inputs[i];
+                if (input != null && !input.IsPortB)
+                    input.SetCompatible(active);
+            }
+        }
+
+        private static void SetButtonLabel(Button button, string label)
+        {
+            if (button == null)
+                return;
+
+            TextMeshProUGUI text = button.GetComponentInChildren<TextMeshProUGUI>(true);
+            if (text != null)
+                text.text = label;
         }
 
         private void OpenTrackedPractice()
@@ -1317,8 +1519,9 @@ namespace GateVR.Presentation
             _showingWelcome = false;
             _practiceOpen = true;
             Button begin = Extra("Comenzar");
+            SetButtonLabel(begin, "Orientación");
             if (begin != null)
-                begin.gameObject.SetActive(false);
+                begin.gameObject.SetActive(true);
 
             if (_tracker == null)
                 return;
@@ -1356,24 +1559,39 @@ namespace GateVR.Presentation
 
         private void OnConnectionAccepted(string detail)
         {
+            if (_orienting)
+            {
+                CompleteOrientationStep(3);
+                return;
+            }
+
             if (_practiceOpen && !_configuring && _tracker != null)
                 _tracker.ConnectionMade(detail);
         }
 
         private void OnConnectionRejected(string detail)
         {
+            if (_orienting)
+                return;
+
             if (_practiceOpen && !_configuring && _tracker != null)
                 _tracker.ConnectionRejected(detail);
         }
 
         private void OnSelectionCancelled()
         {
+            if (_orienting)
+                return;
+
             if (_practiceOpen && !_configuring && _tracker != null)
                 _tracker.ConnectionCancelled();
         }
 
         private void OnWireRemoved(string detail)
         {
+            if (_orienting)
+                return;
+
             if (_practiceOpen && !_configuring && _tracker != null)
                 _tracker.WireRemoved(detail);
         }

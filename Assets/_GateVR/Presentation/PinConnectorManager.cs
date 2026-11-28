@@ -284,6 +284,7 @@ namespace GateVR.Presentation
                 System.Action<string> rejected = ConnectionRejected;
                 if (rejected != null)
                     rejected(result.ErrorMessage);
+                PlayTone(false);
                 return;
             }
 
@@ -293,6 +294,7 @@ namespace GateVR.Presentation
             _wires.Add(wire);
             string accepted = DescribeConnection(output, input, occupiedByOther);
             ShowMessage(accepted);
+            PlayTone(true);
             NotifyWiringChanged();
             System.Action<string> handler = ConnectionAccepted;
             if (handler != null)
@@ -568,5 +570,51 @@ namespace GateVR.Presentation
             return eventSystem.IsPointerOverGameObject();
         }
 #endif
+
+        private static AudioClip _successTone;
+        private static AudioClip _errorTone;
+
+        private static void PlayTone(bool success)
+        {
+            AudioClip clip = success ? SuccessTone() : ErrorTone();
+            if (clip == null)
+                return;
+
+            AudioSource.PlayClipAtPoint(clip, Vector3.zero, 0.25f);
+        }
+
+        private static AudioClip SuccessTone()
+        {
+            if (_successTone == null)
+                _successTone = Tone(880f, 0.08f);
+            return _successTone;
+        }
+
+        private static AudioClip ErrorTone()
+        {
+            if (_errorTone == null)
+                _errorTone = Tone(220f, 0.12f);
+            return _errorTone;
+        }
+
+        private static AudioClip Tone(float frequency, float seconds)
+        {
+            const int sampleRate = 22050;
+            int samples = (int)(sampleRate * seconds);
+            if (samples < 1)
+                return null;
+
+            float[] data = new float[samples];
+            for (int i = 0; i < samples; i++)
+            {
+                float time = i / (float)sampleRate;
+                float envelope = 1f - (i / (float)samples);
+                data[i] = Mathf.Sin(2f * Mathf.PI * frequency * time) * envelope * 0.2f;
+            }
+
+            AudioClip clip = AudioClip.Create("gatevr-tone", samples, 1, sampleRate, false);
+            clip.SetData(data, 0);
+            return clip;
+        }
     }
 }

@@ -12,6 +12,7 @@ namespace GateVR.Application
         GateChanged,
         GateGrabbed,
         GateSnapped,
+        GateReleased,
         Teleported,
         ConnectionMade,
         ConnectionRejected,

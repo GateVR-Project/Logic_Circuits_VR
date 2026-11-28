@@ -16,6 +16,7 @@ namespace GateVR.Presentation
 
         private SwitchNode _node;
         private MaterialPropertyBlock _tint;
+        private bool _tutorialCue;
 
         public SwitchNode Node
         {
@@ -40,6 +41,12 @@ namespace GateVR.Presentation
         {
             if (_node != null)
                 _node.OnSignalChanged -= RefreshVisual;
+        }
+
+        public void SetTutorialCue(bool active)
+        {
+            _tutorialCue = active;
+            RefreshVisual();
         }
 
         public void Interact()
@@ -69,14 +76,16 @@ namespace GateVR.Presentation
             if (meshRenderer == null || _node == null)
                 return;
 
-            if (offMaterial != null && onMaterial != null)
+            if (offMaterial != null && onMaterial != null && !(_tutorialCue && !_node.IsOn))
             {
                 meshRenderer.SetPropertyBlock(null);
                 meshRenderer.sharedMaterial = _node.IsOn ? onMaterial : offMaterial;
                 return;
             }
 
-            ApplyTint(_node.IsOn ? new Color(0.15f, 0.9f, 0.25f) : new Color(0.75f, 0.12f, 0.1f));
+            ApplyTint(_tutorialCue && !_node.IsOn
+                ? new Color(1f, 0.82f, 0.2f)
+                : _node.IsOn ? new Color(0.15f, 0.9f, 0.25f) : new Color(0.75f, 0.12f, 0.1f));
         }
 
         private void ApplyTint(Color color)

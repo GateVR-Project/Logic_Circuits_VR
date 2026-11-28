@@ -35,6 +35,8 @@ internal static class Phase1LogicTests
         TestStationLayout();
         TestSessionPersistence();
         TestSharedSignal();
+        TestInventoryEvents();
+        TestOrientationMetrics();
 
         if (_failures == 0)
         {
@@ -1410,6 +1412,83 @@ internal static class Phase1LogicTests
             practice.ValidateCurrentCircuit(a, b, and, led);
             Check(tracker.Current.Events.Count == before, "el validador no registra los cambios internos de los interruptores");
             Check(CountEvents(tracker.Current, SessionEventType.SwitchUsed) == 1, "sigue habiendo un solo interruptor manual");
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, true);
+        }
+    }
+
+    private static void TestInventoryEvents()
+    {
+        Section("Eventos de inventario");
+        string root = Path.Combine(Path.GetTempPath(), "gatevr-inventory-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var repository = new JsonSessionRepository(root);
+            var tracker = new SessionTrackingService(repository, new ManualClock(), "DEMO");
+            tracker.StartSession();
+            tracker.BeginPractice("and-01", "Fundamentos", 3);
+            tracker.Record(SessionEventType.GateGrabbed, "AND");
+            tracker.Record(SessionEventType.GateReleased, "AND");
+            tracker.Record(SessionEventType.GateSnapped, "AND -> Comp. 1");
+            tracker.ChangeGate("AND");
+
+            Check(CountEvents(tracker.Current, SessionEventType.GateGrabbed) == 1, "un agarre genera un solo evento");
+            Check(CountEvents(tracker.Current, SessionEventType.GateReleased) == 1, "una liberación genera un solo evento");
+            Check(CountEvents(tracker.Current, SessionEventType.GateSnapped) == 1, "un acoplamiento genera un solo evento");
+            Check(CountEvents(tracker.Current, SessionEventType.GateChanged) == 1, "la sustitución genera un solo evento");
+            Check(CountEvents(tracker.Current, SessionEventType.Teleported) == 0, "la sesión nueva no registra teletransporte");
+
+            SessionRecord loaded;
+            string error;
+            Check(repository.TryLoad(tracker.Current.SessionId, out loaded, out error), error);
+            Check(CountEvents(loaded, SessionEventType.GateReleased) == 1, "el JSON conserva la liberación");
+            Check(loaded.Attempts[0].Passed == false, "agarrar una pieza no aprueba la práctica");
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, true);
+        }
+    }
+
+    private static void TestOrientationMetrics()
+    {
+        Section("La orientación no abre ni contamina una práctica");
+        string root = Path.Combine(Path.GetTempPath(), "gatevr-orientation-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var repository = new JsonSessionRepository(root);
+            var tracker = new SessionTrackingService(repository, new ManualClock(), "DEMO");
+            tracker.StartSession();
+            tracker.CloseOpenAttempt();
+            tracker.Record(SessionEventType.SwitchUsed, "A");
+            tracker.Record(SessionEventType.ConnectionMade, "ensayo");
+            tracker.Record(SessionEventType.GateGrabbed, "AND");
+            Check(tracker.Current.Attempts.Count == 0, "la orientación inicial no crea un intento");
+            Check(CountEvents(tracker.Current, SessionEventType.SwitchUsed) == 0, "el interruptor del ensayo no queda registrado");
+            Check(CountEvents(tracker.Current, SessionEventType.ConnectionMade) == 0, "el cable del ensayo no queda registrado");
+            Check(CountEvents(tracker.Current, SessionEventType.GateGrabbed) == 0, "el agarre del ensayo no queda registrado");
+
+            tracker.BeginPractice("and-01", "Fundamentos", 3);
+            tracker.ManualSwitch("A");
+            tracker.CloseOpenAttempt();
+            PracticeAttemptRecord closed = tracker.Current.Attempts[0];
+            Check(closed.Closed && !closed.Passed && closed.CheckAttempts == 0, "repetir la orientación cierra el intento sin aprobarlo");
+            int switchesBefore = CountEvents(tracker.Current, SessionEventType.SwitchUsed);
+            tracker.Record(SessionEventType.SwitchUsed, "A");
+            tracker.Record(SessionEventType.ConnectionMade, "ensayo");
+            Check(CountEvents(tracker.Current, SessionEventType.SwitchUsed) == switchesBefore, "el segundo ensayo no añade interruptores");
+            Check(CountEvents(tracker.Current, SessionEventType.ConnectionMade) == 0, "el segundo ensayo no añade cables");
+
+            tracker.BeginPractice("and-01", "Fundamentos", 3);
+            PracticeAttemptRecord fresh = tracker.Current.Attempts[1];
+            Check(fresh.PracticeId == "and-01" && !fresh.Passed && fresh.CheckAttempts == 0, "Fundamentos empieza en un intento limpio");
+            Check(tracker.CurrentAttempt == fresh, "el intento vigente es el de Fundamentos");
         }
         finally
         {

@@ -75,6 +75,12 @@ namespace GateVR.Application
             Add(SessionEventType.ModuleSelected, PracticeId(), moduleName ?? string.Empty);
         }
 
+        public void CloseOpenAttempt()
+        {
+            CloseAttempt(false);
+            _attempt = null;
+        }
+
         public void BeginPractice(string practiceId, string moduleName, int totalTasks)
         {
             EnsureSession();

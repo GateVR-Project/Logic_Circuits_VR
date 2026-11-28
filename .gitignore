@@ -52,6 +52,7 @@
 ExportedObj/
 .consulo/
 *.csproj
+!tests/GateVR.Phase1.Console/GateVR.Phase1.Console.csproj
 *.unityproj
 *.sln
 *.slnx

@@ -14,6 +14,7 @@ namespace GateVR.Presentation
 
         private LedNode _node;
         private MaterialPropertyBlock _tint;
+        private bool _tutorialCue;
 
         public LedNode Node
         {
@@ -36,10 +37,22 @@ namespace GateVR.Presentation
                 _node.OnLitStateChanged -= HandleLitChanged;
         }
 
+        public void SetTutorialCue(bool active)
+        {
+            _tutorialCue = active;
+            RefreshVisual();
+        }
+
         public void RefreshVisual()
         {
             if (bulbRenderer == null || _node == null)
                 return;
+
+            if (_tutorialCue && !_node.IsLit)
+            {
+                ApplyTint(new Color(1f, 0.82f, 0.2f));
+                return;
+            }
 
             if (offMaterial != null && onMaterial != null)
             {
