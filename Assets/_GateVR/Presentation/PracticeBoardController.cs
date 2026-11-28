@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 using GateVR.Application;
 using GateVR.Domain.Entities;
+using GateVR.Infrastructure;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -36,6 +38,8 @@ namespace GateVR.Presentation
         [SerializeField] private Color successColor = new Color(0.5f, 0.95f, 0.55f);
         [SerializeField] private Color errorColor = new Color(1f, 0.45f, 0.4f);
         [SerializeField] private bool developmentFreeNavigation;
+        [SerializeField] private string participantCode = "DEMO";
+        [SerializeField] private bool diagnosticLogging;
         [SerializeField] private float moduleSpacing = 0.08f;
         [SerializeField] private float pinClearance = 0.055f;
         [SerializeField] private float moduleRowSpacing = 0.26f;
@@ -53,6 +57,10 @@ namespace GateVR.Presentation
         private Vector3 _ledHome;
         private bool _homesReady;
         private bool _configuring;
+        private bool _practiceOpen;
+        private bool _showingWelcome = true;
+        private SessionTrackingService _tracker;
+        private readonly Dictionary<string, LessonTaskState> _taskStates = new Dictionary<string, LessonTaskState>();
         private bool _metricsReady;
         private Transform _placa;
         private Vector3 _placaHomeScale = Vector3.one;
@@ -84,6 +92,15 @@ namespace GateVR.Presentation
 
             EnsureGateButtons();
             RefreshNextButton();
+            string folder = System.IO.Path.Combine(UnityEngine.Application.persistentDataPath, "GateVR", "Sessions");
+            _tracker = new SessionTrackingService(new JsonSessionRepository(folder), new SystemClock(), participantCode);
+            _tracker.StartSession();
+        }
+
+        private void OnDestroy()
+        {
+            if (_tracker != null)
+                _tracker.EndSession();
         }
 
         private void OnEnable()
@@ -113,6 +130,11 @@ namespace GateVR.Presentation
             ListenNav("Fundamentos", OpenFundamentos);
             ListenNav("Aplicación Real", OpenAplicacion);
             ListenNav("Diagnóstico", OpenDiagnostico);
+            ListenExtra("Cancelar", CancelConnection);
+            ListenExtra("Desconectar", ToggleDisconnect);
+            ListenExtra("Anterior", SelectPreviousExercise);
+            ListenExtra("Comenzar", BeginPracticeFromWelcome);
+            ListenExtra("Elegir", SelectListedExercise);
 
             if (switchA != null)
                 switchA.Interacted += OnSwitchA;
@@ -121,7 +143,13 @@ namespace GateVR.Presentation
                 switchB.Interacted += OnSwitchB;
 
             if (connector != null)
+            {
                 connector.WiringChanged += OnWiringChanged;
+                connector.ConnectionAccepted += OnConnectionAccepted;
+                connector.ConnectionRejected += OnConnectionRejected;
+                connector.SelectionCancelled += OnSelectionCancelled;
+                connector.WireRemoved += OnWireRemoved;
+            }
         }
 
         private void OnDisable()
@@ -151,6 +179,11 @@ namespace GateVR.Presentation
             SilenceNav("Fundamentos", OpenFundamentos);
             SilenceNav("Aplicación Real", OpenAplicacion);
             SilenceNav("Diagnóstico", OpenDiagnostico);
+            SilenceExtra("Cancelar", CancelConnection);
+            SilenceExtra("Desconectar", ToggleDisconnect);
+            SilenceExtra("Anterior", SelectPreviousExercise);
+            SilenceExtra("Comenzar", BeginPracticeFromWelcome);
+            SilenceExtra("Elegir", SelectListedExercise);
 
             if (switchA != null)
                 switchA.Interacted -= OnSwitchA;
@@ -159,7 +192,13 @@ namespace GateVR.Presentation
                 switchB.Interacted -= OnSwitchB;
 
             if (connector != null)
+            {
                 connector.WiringChanged -= OnWiringChanged;
+                connector.ConnectionAccepted -= OnConnectionAccepted;
+                connector.ConnectionRejected -= OnConnectionRejected;
+                connector.SelectionCancelled -= OnSelectionCancelled;
+                connector.WireRemoved -= OnWireRemoved;
+            }
         }
 
         private void Start()
@@ -169,6 +208,20 @@ namespace GateVR.Presentation
             HighlightSelectedGate();
             RefreshWiring();
             RefreshProgressUi();
+            ShowWelcome();
+            EnsureImmersion();
+        }
+
+        private void EnsureImmersion()
+        {
+            LabImmersion immersion = FindAnyObjectByType<LabImmersion>();
+            if (immersion == null)
+            {
+                var host = new GameObject("GateVR_Immersion");
+                immersion = host.AddComponent<LabImmersion>();
+            }
+
+            immersion.Begin();
         }
 
         public void CheckCircuit()
@@ -187,14 +240,25 @@ namespace GateVR.Presentation
                 return;
             }
 
+            if (!_practiceOpen)
+                OpenTrackedPractice();
+
             var result = _session.ValidateCurrentCircuit(nodeA, nodeB, station, bulb);
             RefreshWiring();
             _progress.NoteValidation(result.IsSuccess);
             RefreshProgressUi();
+            if (_tracker != null)
+                _tracker.Check(result.IsSuccess, result.FeedbackMessage);
 
             string message = result.FeedbackMessage;
             if (result.IsSuccess && _progress.IsPracticeComplete)
             {
+                if (_tracker != null)
+                {
+                    _tracker.CompletePractice();
+                    message = _tracker.SummaryText();
+                }
+
                 PracticeExercise upcoming = _session.PeekNextExercise();
                 message += upcoming != null && upcoming.ModuleName != _session.CurrentExercise.ModuleName
                     ? " Siguiente abre " + upcoming.ModuleName + "."
@@ -203,8 +267,51 @@ namespace GateVR.Presentation
             else if (result.IsSuccess)
                 message += " Completa las tareas pendientes para avanzar.";
 
+            if (!result.IsSuccess && _session.CurrentExercise.ModuleName == "Diagnóstico")
+                message += DiagnosticHint(_session.CurrentExercise.Id);
+
             SetFeedback(message, result.IsSuccess ? successColor : errorColor);
             RefreshViews();
+            LogStation("Comprobación");
+        }
+
+        public void ApplyTrayGate(GateType type)
+        {
+            ApplyGate(type, true);
+        }
+
+        public void RecordImmersion(SessionEventType type, string detail)
+        {
+            if (_practiceOpen && _tracker != null)
+                _tracker.Record(type, detail);
+        }
+
+        public void SelectListedExercise()
+        {
+            IReadOnlyList<PracticeExercise> exercises = _session.Exercises;
+            int index = 0;
+            for (int i = 0; i < exercises.Count; i++)
+            {
+                if (exercises[i].Id == _session.CurrentExercise.Id)
+                {
+                    index = i;
+                    break;
+                }
+            }
+
+            if (index >= exercises.Count - 1)
+            {
+                SetFeedback("Ya estás en la última práctica. Anterior recorre las anteriores.", hintColor);
+                return;
+            }
+
+            PracticeExercise exercise = exercises[index + 1];
+            _session.SelectExercise(exercise.Id);
+            _progress.Load(exercise);
+            ConfigureStation(exercise);
+            RefreshProgressUi();
+            OpenTrackedPractice();
+            SetFeedback("Práctica elegida: " + exercise.Title + ". Siguiente sigue pidiendo aprobar.", hintColor);
         }
 
         public void SelectNextExercise()
@@ -219,6 +326,7 @@ namespace GateVR.Presentation
             _progress.Load(exercise);
             ConfigureStation(exercise);
             RefreshProgressUi();
+            OpenTrackedPractice();
         }
 
         public void SelectNand()
@@ -289,6 +397,8 @@ namespace GateVR.Presentation
             RefreshWiring();
             ShowPracticeTexts();
             RefreshProgressUi();
+            if (_practiceOpen && _tracker != null)
+                _tracker.ResetPractice();
             SetFeedback(
                 "Circuito reiniciado. La práctica activa sigue siendo " + _session.CurrentExercise.Title + ".",
                 hintColor);
@@ -366,6 +476,9 @@ namespace GateVR.Presentation
                 _progress.Load(exercise);
                 ConfigureStation(exercise);
                 RefreshProgressUi();
+                OpenTrackedPractice();
+                if (_tracker != null)
+                    _tracker.SelectModule(moduleName);
                 SetFeedback("Submódulo " + moduleName + ". " + exercise.Title + ".", hintColor);
                 return;
             }
@@ -410,7 +523,11 @@ namespace GateVR.Presentation
             HighlightSelectedGate();
             RefreshViews();
             if (studentChoice && target.Node != null)
+            {
                 _progress.NoteManualGate(target.Node.GateName);
+                if (_practiceOpen && !_configuring && _tracker != null)
+                    _tracker.ChangeGate(target.Node.GateName);
+            }
 
             if (!_configuring)
             {
@@ -469,6 +586,8 @@ namespace GateVR.Presentation
         {
             _progress.NoteManualSwitch(port);
             RefreshProgressUi();
+            if (_practiceOpen && !_configuring && _tracker != null)
+                _tracker.ManualSwitch(port);
         }
 
         private void OnWiringChanged()
@@ -478,6 +597,11 @@ namespace GateVR.Presentation
 
             RefreshWiring();
             RefreshProgressUi();
+            if (led != null && led.Node != null)
+                led.Node.Resample();
+            if (led != null)
+                led.RefreshVisual();
+            LogStation("Conexión");
         }
 
         private void RefreshWiring()
@@ -502,6 +626,7 @@ namespace GateVR.Presentation
             if (_tasks != null)
                 _tasks.Bind(_progress.Tasks, _progress.CompletedCount, _progress.TotalCount);
 
+            PublishTaskTransitions();
             RefreshNextButton();
         }
 
@@ -526,6 +651,9 @@ namespace GateVR.Presentation
                 _tasks.SetTruthTable(FormatTruthTable(exercise));
                 HighlightNav(exercise.ModuleName);
             }
+
+            if (_showingWelcome)
+                return;
 
             if (exercise.UsesSingleInput)
             {
@@ -564,10 +692,52 @@ namespace GateVR.Presentation
                 titleText.text = exercise.Title;
 
             if (objectiveText != null)
-                objectiveText.text = exercise.Objective;
+                objectiveText.text = exercise.Objective + ConnectionGuide(exercise);
 
             if (conditionText != null)
                 conditionText.text = exercise.LogicConditionText;
+        }
+
+        private static string ConnectionGuide(PracticeExercise exercise)
+        {
+            if (exercise == null || exercise.Structure == null)
+                return string.Empty;
+
+            if (exercise.Id == "app-branch-01")
+            {
+                return " Guía: A→Comp.1 A, B→Comp.1 B, A→Comp.2 A, Comp.1→Comp.3 A, Comp.2→Comp.3 B, Comp.3→LED. A y B de AND y de OR pueden ir en cualquier entrada.";
+            }
+
+            return " Guía: respeta las compuertas pedidas. En AND, OR, NAND, NOR, XOR y XNOR las dos entradas pueden intercambiarse.";
+        }
+
+        private static string DiagnosticHint(string exerciseId)
+        {
+            if (exerciseId == "diag-gate-01")
+                return " Pista: compara la tabla pedida con el chip instalado. La pista no sustituye la corrección.";
+
+            if (exerciseId == "diag-wire-01")
+                return " Pista: revisa qué entrada quedó sin cable. No se indica todavía cuál.";
+
+            if (exerciseId == "diag-net-01")
+                return " Pista: un módulo no es del tipo que pide la red. Revisa Comp. 1 y Comp. 2.";
+
+            return " Pista: corrige solo lo que no coincide con la condición.";
+        }
+
+        private void LogStation(string moment)
+        {
+            if (!diagnosticLogging || _configuring || switchA == null || switchB == null || led == null)
+                return;
+
+            IReadOnlyList<StationGate> station = CaptureStation();
+            string report = _session.DescribeStation(switchA.Node, switchB.Node, station, led.Node);
+            var tasks = new StringBuilder();
+            IReadOnlyList<TaskStatus> statuses = _progress.Tasks;
+            for (int i = 0; i < statuses.Count; i++)
+                tasks.Append('\n').Append(statuses[i].Title).Append(" = ").Append(statuses[i].State);
+
+            Debug.Log("GateVR " + moment + "\n" + report + tasks, this);
         }
 
         private bool TryGetNodes(out SwitchNode nodeA, out SwitchNode nodeB, out GateNode gate, out LedNode bulb)
@@ -748,6 +918,7 @@ namespace GateVR.Presentation
                 float z = i < plan.GateZ.Length ? plan.GateZ[i] : _gateHome.z;
                 module.transform.localScale = new Vector3(plan.GateScale, plan.GateScale, plan.GateScale);
                 module.transform.localPosition = new Vector3(x, _gateHome.y, z);
+                module.SetStationCaption("Comp. " + (i + 1));
                 module.SetLabelOffset(labelOffset);
             }
         }
@@ -1072,6 +1243,158 @@ namespace GateVR.Presentation
             }
 
             HighlightSelectedGate();
+        }
+
+        public void BeginPracticeFromWelcome()
+        {
+            OpenTrackedPractice();
+            SetFeedback("Fundamentos listo. Conecta el circuito y pulsa Comprobar.", hintColor);
+        }
+
+        public void SelectPreviousExercise()
+        {
+            IReadOnlyList<PracticeExercise> exercises = _session.Exercises;
+            int index = 0;
+            for (int i = 0; i < exercises.Count; i++)
+            {
+                if (exercises[i].Id == _session.CurrentExercise.Id)
+                {
+                    index = i;
+                    break;
+                }
+            }
+
+            if (index <= 0)
+            {
+                SetFeedback("Ya estás en la primera práctica.", hintColor);
+                return;
+            }
+
+            PracticeExercise exercise = exercises[index - 1];
+            _session.SelectExercise(exercise.Id);
+            _progress.Load(exercise);
+            ConfigureStation(exercise);
+            RefreshProgressUi();
+            OpenTrackedPractice();
+            SetFeedback("Práctica anterior: " + exercise.Title + ".", hintColor);
+        }
+
+        public void CancelConnection()
+        {
+            if (connector != null)
+                connector.CancelPending();
+        }
+
+        public void ToggleDisconnect()
+        {
+            if (connector == null)
+                return;
+
+            connector.ToggleDisconnectMode();
+            Paint(Extra("Desconectar"), connector.DisconnectMode);
+        }
+
+        private void ShowWelcome()
+        {
+            _showingWelcome = true;
+            Button begin = Extra("Comenzar");
+            if (begin != null)
+                begin.gameObject.SetActive(true);
+
+            SetFeedback(
+                "1. Apunta con el rayo y pulsa el gatillo.\n"
+                + "2. Elige una salida y después una entrada.\n"
+                + "3. Acciona A y B.\n"
+                + "4. Pulsa Comprobar.\n"
+                + "5. Cancelar suelta la salida. Desconectar quita un cable al tocar su entrada.\n"
+                + "6. La bandeja aplica una compuerta a la estación enfocada. Elegir abre otra práctica sin usar Siguiente.\n"
+                + "Pulsa Comenzar para abrir Fundamentos.",
+                hintColor);
+        }
+
+        private void OpenTrackedPractice()
+        {
+            _showingWelcome = false;
+            _practiceOpen = true;
+            Button begin = Extra("Comenzar");
+            if (begin != null)
+                begin.gameObject.SetActive(false);
+
+            if (_tracker == null)
+                return;
+
+            PracticeExercise exercise = _session.CurrentExercise;
+            _taskStates.Clear();
+            _tracker.BeginPractice(exercise.Id, exercise.ModuleName, _progress.TotalCount);
+            PublishTaskTransitions();
+        }
+
+        private void PublishTaskTransitions()
+        {
+            if (!_practiceOpen || _configuring || _tracker == null || _progress == null)
+                return;
+
+            IReadOnlyList<TaskStatus> tasks = _progress.Tasks;
+            for (int i = 0; i < tasks.Count; i++)
+            {
+                TaskStatus task = tasks[i];
+                if (task == null)
+                    continue;
+
+                LessonTaskState previous;
+                bool known = _taskStates.TryGetValue(task.Id, out previous);
+                if (task.State == LessonTaskState.Completed && (!known || previous != LessonTaskState.Completed))
+                    _tracker.TaskCompleted(task.Id);
+                else if (task.State == LessonTaskState.Invalidated && known && previous == LessonTaskState.Completed)
+                    _tracker.TaskInvalidated(task.Id);
+                else if (task.State == LessonTaskState.Pending)
+                    _tracker.AllowTaskAgain(task.Id);
+
+                _taskStates[task.Id] = task.State;
+            }
+        }
+
+        private void OnConnectionAccepted(string detail)
+        {
+            if (_practiceOpen && !_configuring && _tracker != null)
+                _tracker.ConnectionMade(detail);
+        }
+
+        private void OnConnectionRejected(string detail)
+        {
+            if (_practiceOpen && !_configuring && _tracker != null)
+                _tracker.ConnectionRejected(detail);
+        }
+
+        private void OnSelectionCancelled()
+        {
+            if (_practiceOpen && !_configuring && _tracker != null)
+                _tracker.ConnectionCancelled();
+        }
+
+        private void OnWireRemoved(string detail)
+        {
+            if (_practiceOpen && !_configuring && _tracker != null)
+                _tracker.WireRemoved(detail);
+        }
+
+        private Button Extra(string name)
+        {
+            return _tasks != null ? _tasks.ExtraButton(name) : null;
+        }
+
+        private void ListenExtra(string name, UnityEngine.Events.UnityAction action)
+        {
+            Button button = Extra(name);
+            if (button != null)
+                button.onClick.AddListener(action);
+        }
+
+        private void SilenceExtra(string name, UnityEngine.Events.UnityAction action)
+        {
+            Button button = Extra(name);
+            if (button != null)
+                button.onClick.RemoveListener(action);
         }
 
         private void ListenNav(string moduleName, UnityEngine.Events.UnityAction action)

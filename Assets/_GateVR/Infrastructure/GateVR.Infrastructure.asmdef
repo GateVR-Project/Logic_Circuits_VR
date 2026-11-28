@@ -1,0 +1,16 @@
+{
+    "name": "GateVR.Infrastructure",
+    "rootNamespace": "GateVR.Infrastructure",
+    "references": [
+        "GUID:fdcb14965ffa499e89f6e8a34e6bd595"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": true
+}

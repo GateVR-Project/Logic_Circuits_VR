@@ -26,8 +26,20 @@ namespace GateVR.Presentation
 
         private GateNode _node;
         private MaterialPropertyBlock _housingTint;
-        private float _labelOffset = 0.85f;
+        private float _labelOffset = 0.42f;
         private bool _stationFocus;
+        private string _stationCaption = "Comp.";
+
+        public string StationCaption
+        {
+            get { return _stationCaption; }
+        }
+
+        public void SetStationCaption(string caption)
+        {
+            _stationCaption = string.IsNullOrEmpty(caption) ? "Comp." : caption;
+            RefreshAppearance();
+        }
 
         public GateType Type
         {
@@ -81,7 +93,12 @@ namespace GateVR.Presentation
 
         public void SetLabelOffset(float offset)
         {
-            _labelOffset = offset < 0.2f ? 0.2f : offset;
+            if (offset < 0.2f)
+                offset = 0.2f;
+            if (offset > 0.5f)
+                offset = 0.42f;
+
+            _labelOffset = offset;
             RefreshAppearance();
         }
 
@@ -118,12 +135,12 @@ namespace GateVR.Presentation
                 if (!IsTypeLabel(objectName))
                     continue;
 
-                label.text = gateName;
+                label.text = _stationCaption + "\n" + gateName;
                 label.gameObject.SetActive(true);
                 label.raycastTarget = false;
-                label.fontSize = gateName.Length > 3 ? 2.2f : 2.8f;
+                label.fontSize = 1.7f;
                 RectTransform plate = label.rectTransform;
-                plate.sizeDelta = new Vector2(1.6f, 0.42f);
+                plate.sizeDelta = new Vector2(1.15f, 0.48f);
                 plate.localPosition = new Vector3(0f, _labelOffset, 0f);
                 OrientLabel(plate);
                 foundTypeLabel = true;
@@ -137,8 +154,7 @@ namespace GateVR.Presentation
                     continue;
 
                 label.raycastTarget = false;
-                if (label.gameObject.name.StartsWith("Label_", System.StringComparison.Ordinal))
-                    OrientLabel(label.rectTransform);
+                CompactPinLabel(label);
             }
 
             if (!foundTypeLabel)
@@ -180,7 +196,7 @@ namespace GateVR.Presentation
                 label.fontSize = 3.2f;
                 label.alignment = TextAlignmentOptions.Center;
                 label.rectTransform.sizeDelta = new Vector2(1.4f, 0.5f);
-                label.textWrappingMode = TextWrappingModes.NoWrap;
+                label.textWrappingMode = TextWrappingModes.Normal;
                 label.overflowMode = TextOverflowModes.Overflow;
                 if (TMP_Settings.defaultFontAsset != null)
                     label.font = TMP_Settings.defaultFontAsset;
@@ -189,7 +205,8 @@ namespace GateVR.Presentation
             if (label == null)
                 return;
 
-            label.text = gateName;
+            label.text = _stationCaption + "\n" + gateName;
+            label.fontSize = 1.7f;
             label.color = Color.white;
             label.raycastTarget = false;
             label.rectTransform.localPosition = new Vector3(0f, _labelOffset, 0f);
@@ -242,6 +259,28 @@ namespace GateVR.Presentation
 
             type = GateType.AND;
             return false;
+        }
+
+        private static void CompactPinLabel(TextMeshPro label)
+        {
+            string name = label.gameObject.name;
+            if (name == "Label_INPUT" || name == "Label_OUTPUT")
+            {
+                label.gameObject.SetActive(false);
+                return;
+            }
+
+            if (name == "Label_A")
+                label.text = "A";
+            else if (name == "Label_B")
+                label.text = "B";
+            else if (name == "Label_Y" || name == "Label_Output")
+                label.text = "Y";
+
+            label.fontSize = 1.35f;
+            label.alignment = TextAlignmentOptions.Center;
+            label.rectTransform.sizeDelta = new Vector2(0.28f, 0.22f);
+            OrientLabel(label.rectTransform);
         }
 
         private static void OrientLabel(Transform plate)

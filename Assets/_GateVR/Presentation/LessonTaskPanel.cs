@@ -13,7 +13,7 @@ namespace GateVR.Presentation
     {
         private const float Width = 820f;
         private const float RowHeight = 84f;
-        private const float BaseHeight = 1054f;
+        private const float BaseHeight = 1118f;
 
         private readonly RectTransform _canvas;
         private readonly TMP_FontAsset _font;
@@ -27,6 +27,7 @@ namespace GateVR.Presentation
         private readonly RectTransform _moduleRow;
         private readonly Dictionary<GateType, Button> _gateButtons = new Dictionary<GateType, Button>();
         private readonly Dictionary<string, Button> _navButtons = new Dictionary<string, Button>();
+        private readonly Dictionary<string, Button> _extraButtons = new Dictionary<string, Button>();
         private readonly List<GameObject> _rowObjects = new List<GameObject>();
         private readonly List<GameObject> _moduleButtons = new List<GameObject>();
         private int _taskCount = 3;
@@ -151,12 +152,18 @@ namespace GateVR.Presentation
             rowsElement.flexibleWidth = 1f;
             rowsElement.preferredHeight = RowHeight;
 
-            RectTransform actions = CreateSection(content, "SeccionAcciones", 268f, new Color(0.12f, 0.16f, 0.23f, 0.98f));
+            RectTransform actions = CreateSection(content, "SeccionAcciones", 332f, new Color(0.12f, 0.16f, 0.23f, 0.98f));
             LayoutElement actionsElement = actions.GetComponent<LayoutElement>();
             RectTransform lessonButtons = CreateRow(actions, "FilaLeccion", 68f);
             AdoptButton(lessonButtons, checkButton, font);
             AdoptButton(lessonButtons, nextButton, font);
             AdoptButton(lessonButtons, resetButton, font);
+            RectTransform cableRow = CreateRow(actions, "FilaCables", 56f);
+            Button cancelButton = EnsureGateButton(cableRow, null, "Btn_Cancelar", "Cancelar", font);
+            Button disconnectButton = EnsureGateButton(cableRow, null, "Btn_Desconectar", "Desconectar", font);
+            Button previousButton = EnsureGateButton(cableRow, null, "Btn_Anterior", "Anterior", font);
+            Button beginButton = EnsureGateButton(cableRow, null, "Btn_Comenzar", "Comenzar", font);
+            Button chooseButton = EnsureGateButton(cableRow, null, "Btn_Elegir", "Elegir", font);
 
             CreateLabel(actions, "Txt_GateSelector", "Compuerta", 22f, font, FontStyles.Normal, new Color(0.75f, 0.84f, 0.92f));
             RectTransform gateRow = CreateRow(actions, "FilaCompuertas", 56f);
@@ -197,9 +204,23 @@ namespace GateVR.Presentation
             panel.RememberNav("Fundamentos", fundamentals);
             panel.RememberNav("Aplicación Real", application);
             panel.RememberNav("Diagnóstico", diagnosis);
+            panel.RememberExtra("Cancelar", cancelButton);
+            panel.RememberExtra("Desconectar", disconnectButton);
+            panel.RememberExtra("Anterior", previousButton);
+            panel.RememberExtra("Comenzar", beginButton);
+            panel.RememberExtra("Elegir", chooseButton);
             panel.Resize(3);
             panel.AnchorOnce();
             return panel;
+        }
+
+        public Button ExtraButton(string name)
+        {
+            Button button;
+            if (name != null && _extraButtons.TryGetValue(name, out button))
+                return button;
+
+            return null;
         }
 
         public Button NavButton(string moduleName)
@@ -232,6 +253,12 @@ namespace GateVR.Presentation
                 _navButtons[moduleName] = button;
         }
 
+        private void RememberExtra(string name, Button button)
+        {
+            if (button != null)
+                _extraButtons[name] = button;
+        }
+
         public Button GateButton(GateType type)
         {
             Button button;
@@ -257,7 +284,7 @@ namespace GateVR.Presentation
 
             _moduleExtra = show ? 84f : 0f;
             if (_actionsElement != null)
-                _actionsElement.preferredHeight = 268f + _moduleExtra;
+                _actionsElement.preferredHeight = 332f + _moduleExtra;
 
             LayoutElement rowElement = _moduleRow != null ? _moduleRow.GetComponent<LayoutElement>() : null;
             if (rowElement != null)

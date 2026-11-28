@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using GateVR.Application;
 using GateVR.Domain.Entities;
+using GateVR.Infrastructure;
 using GateVR.Domain.Interfaces;
 
 internal static class Phase1LogicTests
@@ -31,6 +33,8 @@ internal static class Phase1LogicTests
         TestCompoundNetworks();
         TestDiagnosis();
         TestStationLayout();
+        TestSessionPersistence();
+        TestSharedSignal();
 
         if (_failures == 0)
         {
@@ -1229,6 +1233,224 @@ internal static class Phase1LogicTests
 
         _failures++;
         Console.WriteLine("  FAIL " + message);
+    }
+
+    private static void TestSharedSignal()
+    {
+        Section("Señal compartida");
+        PracticeSessionService session = new PracticeSessionService();
+        session.SelectExercise("app-branch-01");
+        SwitchNode a = new SwitchNode();
+        SwitchNode b = new SwitchNode();
+        GateNode and = new GateNode(new AndGate());
+        GateNode not = new GateNode(new NotGate());
+        GateNode or = new GateNode(new OrGate());
+        LedNode led = new LedNode();
+        var station = new List<StationGate>
+        {
+            new StationGate("m1", and),
+            new StationGate("m2", not),
+            new StationGate("m3", or)
+        };
+
+        and.TryConnectInputA(b);
+        and.TryConnectInputB(a);
+        not.TryConnectInputA(a);
+        or.TryConnectInputA(not);
+        or.TryConnectInputB(and);
+        led.TryConnect(or);
+
+        var swapped = session.ValidateCurrentCircuit(a, b, station, led);
+        Check(swapped.IsSuccess, swapped.FeedbackMessage);
+        Check(SubscriberCount(a) == 2, "el interruptor A sigue alimentando dos entradas");
+        a.SetState(true);
+        b.SetState(false);
+        Check(!led.IsLit, "10 -> 0 con las entradas conmutativas intercambiadas");
+        a.SetState(false);
+        b.SetState(false);
+        Check(led.IsLit, "00 -> 1");
+        b.SetState(true);
+        Check(led.IsLit, "01 -> 1");
+        a.SetState(true);
+        Check(led.IsLit, "11 -> 1");
+
+        not.DisconnectAll();
+        not.TryConnectInputA(b);
+        var wrongNot = session.InspectStructure(a, b, station, led);
+        Check(!wrongNot.IsValid && wrongNot.FeedbackMessage.Contains("m2"), wrongNot.FeedbackMessage);
+
+        not.DisconnectAll();
+        not.TryConnectInputA(a);
+        and.DisconnectAll();
+        var missing = session.InspectStructure(a, b, station, led);
+        Check(!missing.IsValid && missing.FeedbackMessage.Contains("no tiene cable"), missing.FeedbackMessage);
+
+        and.TryConnectInputA(a);
+        and.TryConnectInputB(b);
+        var restored = session.InspectStructure(a, b, station, led);
+        Check(restored.IsValid, restored.FeedbackMessage);
+
+        LessonProgress progress = new LessonProgress(session.CurrentExercise);
+        progress.NoteWiring(restored.IsValid);
+        Check(progress.CompletedCount == 1, "el cableado correcto completa la primera tarea");
+        progress.NoteWiring(false);
+        Check(progress.Tasks[0].State == LessonTaskState.Invalidated, "desconectar invalida el cableado");
+        progress.NoteWiring(true);
+        Check(progress.Tasks[0].State == LessonTaskState.Completed, "reconectar recupera el cableado");
+        Check(!progress.IsPracticeComplete, "la aprobación espera las tareas restantes");
+
+        GateNode integrated = new GateNode(new NandGate());
+        var disguised = session.InspectStructure(
+            a,
+            b,
+            new List<StationGate> { new StationGate("m1", integrated) },
+            led);
+        Check(!disguised.IsValid && disguised.FeedbackMessage.Contains("AND"), disguised.FeedbackMessage);
+
+        string report = session.DescribeStation(a, b, station, led);
+        Check(report.Contains("Comp. 1 AND") && report.Contains("Switch_A") && report.Contains("LED ="), report);
+
+        var clock = new ManualClock();
+        string root = Path.Combine(Path.GetTempPath(), "gatevr-shared-" + Guid.NewGuid().ToString("N"));
+        var tracker = new SessionTrackingService(new JsonSessionRepository(root), clock, "DEMO");
+        tracker.StartSession();
+        tracker.BeginPractice("app-branch-01", "Aplicación Real", 3);
+        tracker.Check(true, "correcto");
+        Check(tracker.CurrentAttempt != null && !tracker.CurrentAttempt.Passed, "una comprobación no aprueba si faltan tareas");
+        tracker.TaskCompleted("wire");
+        tracker.TaskCompleted("try");
+        tracker.TaskCompleted("check");
+        tracker.CompletePractice();
+        Check(tracker.CurrentAttempt.Passed, "la práctica queda aprobada al cerrar las tareas");
+        Check(CountEvents(tracker.Current, SessionEventType.PracticeCompleted) == 1, "la aprobación no se duplica");
+        if (Directory.Exists(root))
+            Directory.Delete(root, true);
+    }
+
+    private static void TestSessionPersistence()
+    {
+        Section("Sesión local JSON");
+        string root = Path.Combine(Path.GetTempPath(), "gatevr-sessions-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var clock = new ManualClock();
+            var repository = new JsonSessionRepository(root);
+            var tracker = new SessionTrackingService(repository, clock, "DEMO");
+            tracker.StartSession();
+            tracker.StartSession();
+            tracker.BeginPractice("and-01", "Fundamentos", 3);
+            clock.Advance(2500);
+            tracker.ConnectionRejected("ciclo");
+            tracker.Check(false, "resultado distinto");
+            tracker.ResetPractice();
+            tracker.TaskCompleted("wire");
+            tracker.TaskCompleted("wire");
+            tracker.TaskInvalidated("wire");
+            tracker.TaskCompleted("wire");
+            tracker.Check(true, "correcto");
+            tracker.CompletePractice();
+            tracker.BeginPractice("or-01", "Fundamentos", 3);
+            tracker.ManualSwitch("A");
+            tracker.EndSession();
+
+            Check(tracker.LastSaveSucceeded, tracker.LastSaveError);
+            Check(tracker.Current.Attempts.Count == 2, "cada práctica conserva su intento");
+            PracticeAttemptRecord first = tracker.Current.Attempts[0];
+            PracticeAttemptRecord second = tracker.Current.Attempts[1];
+            Check(first.PracticeId == "and-01" && first.Passed && first.Closed, "el primer intento queda aprobado");
+            Check(Math.Abs(first.DurationSeconds - 2.5d) < 0.001d, "la duración sale del reloj monotónico: " + first.DurationSeconds);
+            Check(first.CheckAttempts == 2 && first.FailedChecks == 1 && first.RejectedConnections == 1 && first.Resets == 1, "los contadores no se mezclan");
+            Check(first.CompletedTasks == 1 && first.TotalTasks == 3, "la tarea recompletada cuenta una vez");
+            Check(second.PracticeId == "or-01" && second.CheckAttempts == 0 && !second.Passed, "el segundo intento empieza limpio");
+            Check(CountEvents(tracker.Current, SessionEventType.SessionStarted) == 1, "la sesión no se abre dos veces");
+            Check(CountEvents(tracker.Current, SessionEventType.TaskCompleted) == 2, "una tarea repetida sin cambio no duplica el evento");
+            Check(CountEvents(tracker.Current, SessionEventType.TaskInvalidated) == 1, "la invalidación queda registrada");
+            Check(CountEvents(tracker.Current, SessionEventType.SwitchUsed) == 1, "solo el interruptor manual entra al registro");
+
+            var ids = new HashSet<string>();
+            ids.Add(tracker.Current.SessionId);
+            bool unique = tracker.Current.SessionId.Length == 32;
+            for (int i = 0; i < tracker.Current.Events.Count; i++)
+            {
+                SessionEvent item = tracker.Current.Events[i];
+                unique = unique && ids.Add(item.Id) && item.SessionId == tracker.Current.SessionId;
+            }
+
+            Check(unique, "sesión y eventos tienen identificadores distintos");
+
+            SessionRecord loaded;
+            string error;
+            Check(repository.TryLoad(tracker.Current.SessionId, out loaded, out error), error);
+            Check(loaded.SchemaVersion == 1 && loaded.ParticipantCode == "DEMO", "el JSON conserva esquema y código anónimo");
+            Check(loaded.Attempts.Count == 2 && loaded.Attempts[0].DurationSeconds == first.DurationSeconds, "la lectura recupera las métricas");
+            Check(loaded.Closed && loaded.EndedUtc.Kind == DateTimeKind.Utc, "la sesión cerrada conserva la hora UTC");
+            Check(repository.ListSessionIds().Count == 1, "hay un archivo por sesión");
+
+            File.WriteAllText(Path.Combine(root, "rota.json"), "{esto no es json");
+            SessionRecord broken;
+            Check(!repository.TryLoad("rota", out broken, out error) && broken == null, "un archivo inválido no se interpreta como sesión");
+            Check(!repository.TryLoad("no-existe", out broken, out error), "una sesión ausente se informa sin lanzar");
+
+            string blocked = Path.Combine(root, "archivo");
+            File.WriteAllText(blocked, "ocupado");
+            var failing = new SessionTrackingService(new JsonSessionRepository(Path.Combine(blocked, "Sessions")), clock, "DEMO");
+            failing.StartSession();
+            Check(!failing.LastSaveSucceeded && failing.Current != null && failing.Current.Events.Count == 1, "un fallo de disco no borra la sesión en memoria");
+
+            PracticeSessionService practice = new PracticeSessionService();
+            SwitchNode a = new SwitchNode();
+            SwitchNode b = new SwitchNode();
+            GateNode and = new GateNode(new AndGate());
+            LedNode led = new LedNode();
+            and.TryConnectInputA(a);
+            and.TryConnectInputB(b);
+            led.TryConnect(and);
+            int before = tracker.Current.Events.Count;
+            practice.ValidateCurrentCircuit(a, b, and, led);
+            Check(tracker.Current.Events.Count == before, "el validador no registra los cambios internos de los interruptores");
+            Check(CountEvents(tracker.Current, SessionEventType.SwitchUsed) == 1, "sigue habiendo un solo interruptor manual");
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, true);
+        }
+    }
+
+    private static int CountEvents(SessionRecord session, SessionEventType type)
+    {
+        int count = 0;
+        for (int i = 0; i < session.Events.Count; i++)
+        {
+            if (session.Events[i].Type == type)
+                count++;
+        }
+
+        return count;
+    }
+
+    private sealed class ManualClock : IClock
+    {
+        public DateTime UtcNow = new DateTime(2026, 11, 28, 18, 0, 0, DateTimeKind.Utc);
+
+        public long MonotonicMilliseconds;
+
+        DateTime IClock.UtcNow
+        {
+            get { return UtcNow; }
+        }
+
+        long IClock.MonotonicMilliseconds
+        {
+            get { return MonotonicMilliseconds; }
+        }
+
+        public void Advance(long milliseconds)
+        {
+            MonotonicMilliseconds += milliseconds;
+            UtcNow = UtcNow.AddMilliseconds(milliseconds);
+        }
     }
 
     private sealed class ProbeGate : ILogicGate

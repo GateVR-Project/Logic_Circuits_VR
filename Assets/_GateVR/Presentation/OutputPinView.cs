@@ -18,6 +18,16 @@ namespace GateVR.Presentation
 
         private MaterialPropertyBlock _highlight;
 
+        public SwitchView SwitchOwner
+        {
+            get { return switchOwner; }
+        }
+
+        public GateView GateOwner
+        {
+            get { return gateOwner; }
+        }
+
         public ISignalSource Source
         {
             get

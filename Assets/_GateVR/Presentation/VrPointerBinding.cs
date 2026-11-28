@@ -17,6 +17,19 @@ namespace GateVR.Presentation
     {
         private static readonly HashSet<InteractableUnityEventWrapper> _listened = new HashSet<InteractableUnityEventWrapper>();
 
+        public static void BindSelect(GameObject target, UnityAction action)
+        {
+            if (target == null || action == null)
+                return;
+
+            RayInteractable ray = EnsureRay(target);
+            if (ray == null)
+                return;
+
+            InteractableUnityEventWrapper wrapper = EnsureWrapper(target, ray);
+            Listen(wrapper, action);
+        }
+
         public static void BindGate(GateView gate)
         {
             if (gate == null)

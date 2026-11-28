@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 using GateVR.Domain.Entities;
 using GateVR.Domain.Interfaces;
 
@@ -336,6 +337,7 @@ namespace GateVR.Application
                 }
             }
 
+            var commutativeInputs = new Dictionary<string, List<ISignalSource>>(StringComparer.Ordinal);
             for (int i = 0; i < structure.Links.Count; i++)
             {
                 CircuitLinkSpec link = structure.Links[i];
@@ -361,6 +363,19 @@ namespace GateVR.Application
                 if (!byId.TryGetValue(link.ToId, out target))
                     return (false, "Falta el módulo " + link.ToId + ".");
 
+                if (IsCommutative(target))
+                {
+                    List<ISignalSource> bucket;
+                    if (!commutativeInputs.TryGetValue(link.ToId, out bucket))
+                    {
+                        bucket = new List<ISignalSource>();
+                        commutativeInputs[link.ToId] = bucket;
+                    }
+
+                    bucket.Add(source.Node);
+                    continue;
+                }
+
                 bool portB = string.Equals(link.Port, "B", StringComparison.OrdinalIgnoreCase);
                 if (portB && target.RequiredInputCount < 2)
                     return (false, "La compuerta " + target.GateName + " solo admite la entrada A.");
@@ -376,6 +391,22 @@ namespace GateVR.Application
 
             for (int i = 0; i < structure.Modules.Count; i++)
             {
+                string moduleId = structure.Modules[i].Id;
+                GateNode node = byId[moduleId];
+                if (!IsCommutative(node))
+                    continue;
+
+                List<ISignalSource> expected;
+                if (!commutativeInputs.TryGetValue(moduleId, out expected))
+                    expected = new List<ISignalSource>();
+
+                string mismatch = CommutativeMismatch(moduleId, node, expected, switchA, switchB, byId);
+                if (mismatch != null)
+                    return (false, mismatch);
+            }
+
+            for (int i = 0; i < structure.Modules.Count; i++)
+            {
                 GateNode node = byId[structure.Modules[i].Id];
                 if (node.RequiredInputCount < 2 && node.InputB != null)
                     return (false, "La compuerta " + node.GateName + " solo admite la entrada A. Desconecta la entrada B.");
@@ -385,6 +416,167 @@ namespace GateVR.Application
             }
 
             return (true, string.Empty);
+        }
+
+        public string DescribeStation(
+            SwitchNode switchA,
+            SwitchNode switchB,
+            IReadOnlyList<StationGate> gates,
+            LedNode led)
+        {
+            var lines = new StringBuilder();
+            if (gates != null)
+            {
+                for (int i = 0; i < gates.Count; i++)
+                {
+                    StationGate station = gates[i];
+                    if (station == null || station.Node == null)
+                        continue;
+
+                    GateNode node = station.Node;
+                    lines.Append("Comp. ").Append(i + 1).Append(' ').Append(node.GateName).Append(':');
+                    lines.Append("\nEntrada A = ").Append(SourceName(node.InputA, switchA, switchB, gates));
+                    if (node.RequiredInputCount > 1)
+                        lines.Append("\nEntrada B = ").Append(SourceName(node.InputB, switchA, switchB, gates));
+                    lines.Append("\nSalida = ").Append(node.GetSignal() ? "1" : "0").Append('\n');
+                }
+            }
+
+            lines.Append("LED = ").Append(led != null && led.IsLit ? "1" : "0");
+            return lines.ToString();
+        }
+
+        private static bool IsCommutative(GateNode node)
+        {
+            if (node == null || node.RequiredInputCount < 2)
+                return false;
+
+            string name = node.GateName ?? string.Empty;
+            return string.Equals(name, "AND", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "OR", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "NAND", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "NOR", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "XOR", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "XNOR", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string CommutativeMismatch(
+            string moduleId,
+            GateNode node,
+            List<ISignalSource> expected,
+            SwitchNode switchA,
+            SwitchNode switchB,
+            Dictionary<string, GateNode> byId)
+        {
+            var actual = new List<ISignalSource>();
+            if (node.InputA != null)
+                actual.Add(node.InputA);
+            if (node.InputB != null)
+                actual.Add(node.InputB);
+
+            if (actual.Count < expected.Count || node.InputA == null || (node.RequiredInputCount > 1 && expected.Count > 1 && node.InputB == null))
+                return "La entrada de " + moduleId + " no tiene cable.";
+
+            if (SameSources(actual, expected))
+                return null;
+
+            return "El módulo " + moduleId + " debe recibir " + JoinSources(expected, switchA, switchB, byId)
+                + ". Entrada A = " + SourceName(node.InputA, switchA, switchB, byId)
+                + ". Entrada B = " + SourceName(node.InputB, switchA, switchB, byId) + ".";
+        }
+
+        private static bool SameSources(List<ISignalSource> actual, List<ISignalSource> expected)
+        {
+            if (actual.Count != expected.Count)
+                return false;
+
+            var used = new bool[actual.Count];
+            for (int i = 0; i < expected.Count; i++)
+            {
+                bool found = false;
+                for (int j = 0; j < actual.Count; j++)
+                {
+                    if (used[j] || !ReferenceEquals(actual[j], expected[i]))
+                        continue;
+
+                    used[j] = true;
+                    found = true;
+                    break;
+                }
+
+                if (!found)
+                    return false;
+            }
+
+            return true;
+        }
+
+        private static string JoinSources(
+            List<ISignalSource> sources,
+            SwitchNode switchA,
+            SwitchNode switchB,
+            Dictionary<string, GateNode> byId)
+        {
+            var builder = new StringBuilder();
+            for (int i = 0; i < sources.Count; i++)
+            {
+                if (i > 0)
+                    builder.Append(" y ");
+                builder.Append(SourceName(sources[i], switchA, switchB, byId));
+            }
+
+            return builder.ToString();
+        }
+
+        private static string SourceName(ISignalSource source, SwitchNode switchA, SwitchNode switchB, Dictionary<string, GateNode> byId)
+        {
+            return SourceName(source, switchA, switchB, (IReadOnlyList<StationGate>)null, byId);
+        }
+
+        private static string SourceName(
+            ISignalSource source,
+            SwitchNode switchA,
+            SwitchNode switchB,
+            IReadOnlyList<StationGate> gates)
+        {
+            return SourceName(source, switchA, switchB, gates, null);
+        }
+
+        private static string SourceName(
+            ISignalSource source,
+            SwitchNode switchA,
+            SwitchNode switchB,
+            IReadOnlyList<StationGate> gates,
+            Dictionary<string, GateNode> byId)
+        {
+            if (source == null)
+                return "sin cable";
+
+            if (ReferenceEquals(source, switchA))
+                return "Switch_A";
+
+            if (ReferenceEquals(source, switchB))
+                return "Switch_B";
+
+            if (byId != null)
+            {
+                foreach (KeyValuePair<string, GateNode> pair in byId)
+                {
+                    if (ReferenceEquals(pair.Value, source))
+                        return pair.Key;
+                }
+            }
+
+            if (gates != null)
+            {
+                for (int i = 0; i < gates.Count; i++)
+                {
+                    if (gates[i] != null && ReferenceEquals(gates[i].Node, source))
+                        return "Comp. " + (i + 1);
+                }
+            }
+
+            return "otra señal";
         }
 
         private static (bool Found, ISignalSource Node, string Error) ResolveSource(

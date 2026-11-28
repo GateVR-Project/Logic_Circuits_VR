@@ -25,6 +25,12 @@ namespace GateVR.Presentation
         private bool _warnedMissingPrefab;
 
         public event System.Action WiringChanged;
+        public event System.Action<string> ConnectionAccepted;
+        public event System.Action<string> ConnectionRejected;
+        public event System.Action SelectionCancelled;
+        public event System.Action<string> WireRemoved;
+
+        public bool DisconnectMode { get; private set; }
 
         public bool TryWire(OutputPinView output, InputPinView input)
         {
@@ -40,16 +46,21 @@ namespace GateVR.Presentation
             if (pin == null)
                 return;
 
+            if (DisconnectMode)
+                DisconnectMode = false;
+
             if (_pendingOutput == pin)
             {
                 ClearSelection();
                 ShowMessage("Selección de salida cancelada.");
+                NotifySelectionCancelled();
                 return;
             }
 
             ClearSelection();
             _pendingOutput = pin;
             pin.SetSelected(true);
+            HighlightCompatibleInputs(true);
             Debug.Log("Salida seleccionada: " + pin.name + ". Toca un pin de entrada.", pin);
             ShowMessage("Salida seleccionada: " + pin.name + ". Toca un pin de entrada.");
         }
@@ -58,6 +69,12 @@ namespace GateVR.Presentation
         {
             if (pin == null)
                 return;
+
+            if (DisconnectMode)
+            {
+                DisconnectInput(pin);
+                return;
+            }
 
             if (_pendingOutput == null)
             {
@@ -174,6 +191,50 @@ namespace GateVR.Presentation
             }
         }
 
+        public void CancelPending()
+        {
+            if (_pendingOutput == null && !DisconnectMode)
+            {
+                ShowMessage("No hay una conexión pendiente.");
+                return;
+            }
+
+            DisconnectMode = false;
+            ClearSelection();
+            ShowMessage("Conexión cancelada.");
+            NotifySelectionCancelled();
+        }
+
+        public void ToggleDisconnectMode()
+        {
+            DisconnectMode = !DisconnectMode;
+            ClearSelection();
+            ShowMessage(DisconnectMode
+                ? "Modo desconectar: toca la entrada del cable que quieres quitar."
+                : "Modo desconectar desactivado.");
+        }
+
+        public bool DisconnectInput(InputPinView pin)
+        {
+            if (pin == null)
+                return false;
+
+            if (CurrentSource(pin) == null && FindWire(pin) == null)
+            {
+                ShowMessage("Ese terminal no tiene cable.");
+                return false;
+            }
+
+            DisconnectNode(pin);
+            RemoveWiresAt(pin);
+            ShowMessage("Cable eliminado. Las demás conexiones se conservan.");
+            NotifyWiringChanged();
+            System.Action<string> removed = WireRemoved;
+            if (removed != null)
+                removed(pin.name);
+            return true;
+        }
+
         public void ClearAllWires()
         {
             for (int i = _wires.Count - 1; i >= 0; i--)
@@ -220,6 +281,9 @@ namespace GateVR.Presentation
             {
                 Debug.LogWarning(result.ErrorMessage, input);
                 ShowMessage(result.ErrorMessage);
+                System.Action<string> rejected = ConnectionRejected;
+                if (rejected != null)
+                    rejected(result.ErrorMessage);
                 return;
             }
 
@@ -227,8 +291,12 @@ namespace GateVR.Presentation
             WireView wire = CreateWire();
             wire.Bind(output, input);
             _wires.Add(wire);
-            ShowMessage(occupiedByOther ? "Cable reemplazado." : "Cable conectado.");
+            string accepted = DescribeConnection(output, input, occupiedByOther);
+            ShowMessage(accepted);
             NotifyWiringChanged();
+            System.Action<string> handler = ConnectionAccepted;
+            if (handler != null)
+                handler(output.name + " -> " + input.name);
         }
 
         private void NotifyWiringChanged()
@@ -236,6 +304,46 @@ namespace GateVR.Presentation
             System.Action handler = WiringChanged;
             if (handler != null)
                 handler();
+        }
+
+        private void NotifySelectionCancelled()
+        {
+            System.Action handler = SelectionCancelled;
+            if (handler != null)
+                handler();
+        }
+
+        private static ISignalSource CurrentSource(InputPinView input)
+        {
+            if (input.IsLedInput)
+            {
+                if (input.LedOwner != null && input.LedOwner.Node != null)
+                    return input.LedOwner.Node.Input;
+                return null;
+            }
+
+            if (input.GateOwner == null || input.GateOwner.Node == null)
+                return null;
+
+            return input.IsPortB ? input.GateOwner.Node.InputB : input.GateOwner.Node.InputA;
+        }
+
+        private static void DisconnectNode(InputPinView input)
+        {
+            if (input.IsLedInput)
+            {
+                if (input.LedOwner != null && input.LedOwner.Node != null)
+                    input.LedOwner.Node.Disconnect();
+                return;
+            }
+
+            if (input.GateOwner == null || input.GateOwner.Node == null)
+                return;
+
+            if (input.IsPortB)
+                input.GateOwner.Node.DisconnectInputB();
+            else
+                input.GateOwner.Node.DisconnectInputA();
         }
 
         private static (bool IsValid, string ErrorMessage) ConnectNode(
@@ -352,10 +460,60 @@ namespace GateVR.Presentation
 
         private void ClearSelection()
         {
+            HighlightCompatibleInputs(false);
             if (_pendingOutput != null)
                 _pendingOutput.SetSelected(false);
 
             _pendingOutput = null;
+        }
+
+        private void HighlightCompatibleInputs(bool compatible)
+        {
+            InputPinView[] pins = FindObjectsByType<InputPinView>(FindObjectsInactive.Exclude);
+            for (int i = 0; i < pins.Length; i++)
+            {
+                InputPinView pin = pins[i];
+                if (pin == null)
+                    continue;
+
+                pin.SetCompatible(compatible && pin.AcceptsConnection && pin.gameObject.activeInHierarchy);
+            }
+        }
+
+        private static string DescribeConnection(OutputPinView output, InputPinView input, bool replaced)
+        {
+            string origin = DescribeOutput(output);
+            string destination = DescribeInput(input);
+            string verb = replaced ? "reemplazó el cable hacia" : "conectado a";
+            return origin + " " + verb + " " + destination + ".";
+        }
+
+        private static string DescribeOutput(OutputPinView output)
+        {
+            if (output == null)
+                return "Salida";
+
+            if (output.SwitchOwner != null)
+                return output.SwitchOwner.gameObject.name.Replace('_', ' ');
+
+            if (output.GateOwner != null)
+                return output.GateOwner.StationCaption + " — salida";
+
+            return output.name;
+        }
+
+        private static string DescribeInput(InputPinView input)
+        {
+            if (input == null)
+                return "entrada";
+
+            if (input.IsLedInput)
+                return "LED";
+
+            if (input.GateOwner != null)
+                return input.GateOwner.StationCaption + " — entrada " + input.PortName;
+
+            return "entrada " + input.PortName;
         }
 
         private void PollGameViewClick()

@@ -47,6 +47,11 @@ namespace GateVR.Presentation
             get { return gatePort == GateInputPort.B; }
         }
 
+        public string PortName
+        {
+            get { return IsPortB ? "B" : "A"; }
+        }
+
         public Vector3 ConnectionPoint
         {
             get { return PinConnection.Resolve(connectionAnchor, this); }
@@ -62,6 +67,27 @@ namespace GateVR.Presentation
         /// La entrada B de NOT deja de recibir rayos y de aceptar cables.
         /// El RayInteractable permanece en el objeto; al reactivar el collider vuelve a ser seleccionable.
         /// </summary>
+        public void SetCompatible(bool compatible)
+        {
+            Renderer renderer = GetComponent<Renderer>();
+            if (renderer == null)
+                return;
+
+            if (!compatible)
+            {
+                renderer.SetPropertyBlock(null);
+                return;
+            }
+
+            var block = new MaterialPropertyBlock();
+            renderer.GetPropertyBlock(block);
+            Color tint = new Color(0.45f, 0.95f, 0.72f);
+            block.SetColor("_BaseColor", tint);
+            block.SetColor("_Color", tint);
+            block.SetColor("_EmissionColor", tint * 0.4f);
+            renderer.SetPropertyBlock(block);
+        }
+
         public void SetAcceptsConnection(bool accepts)
         {
             _acceptsConnection = accepts;

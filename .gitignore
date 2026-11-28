@@ -125,3 +125,6 @@ InitTestScene*.unity*
 # .NET build artifacts
 **/bin/
 **/obj/
+
+# Sesiones locales de GateVR
+**/GateVR/Sessions/
