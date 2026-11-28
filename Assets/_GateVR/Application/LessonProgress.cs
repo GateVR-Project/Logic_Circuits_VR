@@ -115,50 +115,33 @@ namespace GateVR.Application
         {
             IReadOnlyList<PracticeTaskDefinition> definitions = _exercise.Tasks;
             var completed = new Dictionary<string, bool>(StringComparer.Ordinal);
-            for (int i = 0; i < definitions.Count; i++)
-                completed[definitions[i].Id] = false;
-
+            for (int i = 0; i < definitions.Count; i++) completed[definitions[i].Id] = false;
             for (int pass = 0; pass < definitions.Count; pass++)
             {
                 bool changed = false;
                 for (int i = 0; i < definitions.Count; i++)
                 {
                     PracticeTaskDefinition task = definitions[i];
-                    if (completed[task.Id])
-                        continue;
-
-                    if (!ConditionHolds(task.Condition) || !DependenciesMet(task, completed))
-                        continue;
-
+                    if (completed[task.Id]) continue;
+                    if (!ConditionHolds(task.Condition) || !DependenciesMet(task, completed)) continue;
                     completed[task.Id] = true;
                     changed = true;
                 }
-
                 if (!changed)
                     break;
             }
-
             var ordered = new List<PracticeTaskDefinition>(definitions.Count);
-            for (int i = 0; i < definitions.Count; i++)
-                ordered.Add(definitions[i]);
-
-            ordered.Sort(delegate(PracticeTaskDefinition left, PracticeTaskDefinition right)
-            {
-                return left.Order.CompareTo(right.Order);
-            });
-
+            for (int i = 0; i < definitions.Count; i++) ordered.Add(definitions[i]);
+            ordered.Sort(delegate(PracticeTaskDefinition left, PracticeTaskDefinition right) { return left.Order.CompareTo(right.Order); });
             var statuses = new List<TaskStatus>(ordered.Count);
             int done = 0;
             for (int i = 0; i < ordered.Count; i++)
             {
                 bool isDone = completed[ordered[i].Id];
                 LessonTaskState state;
-                if (isDone)
-                {
-                    _achieved.Add(ordered[i].Id);
+                if (isDone) { _achieved.Add(ordered[i].Id); 
                     state = LessonTaskState.Completed;
-                    done++;
-                }
+                    done++; }
                 else if (_achieved.Contains(ordered[i].Id))
                 {
                     state = LessonTaskState.Invalidated;

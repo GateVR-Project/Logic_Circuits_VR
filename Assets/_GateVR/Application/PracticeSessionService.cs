@@ -449,11 +449,9 @@ namespace GateVR.Application
         {
             if (CurrentExercise.UsesSingleInput)
                 return EvaluateSingleInput(switchA, led);
-
             bool originalA = switchA.IsOn;
             bool originalB = switchB.IsOn;
             string failure = null;
-
             try
             {
                 bool[] valuesA = { false, false, true, true };
@@ -472,8 +470,7 @@ namespace GateVR.Application
                     if (actual == expected)
                         continue;
 
-                    failure = "Falló la combinación A=" + Bit(a) + ", B=" + Bit(b)
-                        + ". Se esperaba " + Bit(expected) + " y el LED mostró " + Bit(actual) + ".";
+                    failure = "Falló la combinación A=" + Bit(a) + ", B=" + Bit(b) + ". Se esperaba " + Bit(expected) + " y el LED mostró " + Bit(actual) + ".";
                     break;
                 }
             }
