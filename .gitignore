@@ -52,6 +52,7 @@
 ExportedObj/
 .consulo/
 *.csproj
+!tests/GateVR.Phase1.Console/GateVR.Phase1.Console.csproj
 *.unityproj
 *.sln
 *.slnx
@@ -118,3 +119,17 @@ InitTestScene*.unity*
 .idea/
 .vs/
 .cursor/
+
+# Local backups
+/Backups/
+
+# .NET build artifacts
+**/bin/
+**/obj/
+
+# Sesiones locales de GateVR
+**/GateVR/Sessions/
+
+# Unity scene recovery
+/Assets/_Recovery/
+/Assets/_Recovery.meta

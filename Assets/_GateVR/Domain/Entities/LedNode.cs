@@ -32,6 +32,11 @@ namespace GateVR.Domain.Entities
             return Connect(source, replaceExisting: true);
         }
 
+        public void Resample()
+        {
+            Publish(Input != null && Input.GetSignal());
+        }
+
         public void Disconnect()
         {
             if (Input == null)

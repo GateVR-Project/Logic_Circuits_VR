@@ -18,6 +18,16 @@ namespace GateVR.Presentation
 
         private MaterialPropertyBlock _highlight;
 
+        public SwitchView SwitchOwner
+        {
+            get { return switchOwner; }
+        }
+
+        public GateView GateOwner
+        {
+            get { return gateOwner; }
+        }
+
         public ISignalSource Source
         {
             get
@@ -30,6 +40,18 @@ namespace GateVR.Presentation
 
                 return null;
             }
+        }
+
+        public void AssignGate(GateView gate)
+        {
+            gateOwner = gate;
+            if (gate != null)
+                switchOwner = null;
+        }
+
+        public bool BelongsTo(GateView gate)
+        {
+            return gate != null && gateOwner == gate;
         }
 
         public Vector3 ConnectionPoint
