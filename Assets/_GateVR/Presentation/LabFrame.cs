@@ -46,33 +46,29 @@ namespace GateVR.Presentation
         }
 
         /// <summary>
-        /// TextMesh se lee por su eje +Z. Ese eje apunta hacia el frente de la mesa.
+        /// TextMesh y TextMeshPro generan los glifos en el plano XY.
+        /// El lado legible es −Z: desde ahí el orden de los vértices es el frontal.
+        /// El eje +Z queda hacia la mesa, no hacia el lector. Mirarlos desde +Z
+        /// muestra la cara posterior y el texto se invierte en horizontal.
         /// </summary>
         public static void FaceTextMesh(Transform target)
         {
-            if (target == null)
-                return;
-
-            Vector3 towardFront = FrontAnchor() - target.position;
-            towardFront.y = 0f;
-            if (towardFront.sqrMagnitude < 0.0001f)
-                towardFront = Vector3.back;
-            target.rotation = Quaternion.LookRotation(towardFront.normalized, Vector3.up);
+            FaceText(target);
         }
 
         /// <summary>
-        /// El texto de TextMeshPro se lee por el lado contrario a su forward.
+        /// Orienta un texto para que su cara −Z mire al frente fijo de la mesa.
         /// </summary>
         public static void FaceText(Transform target)
         {
             if (target == null)
                 return;
 
-            Vector3 towardFront = FrontAnchor() - target.position;
-            towardFront.y = 0f;
-            if (towardFront.sqrMagnitude < 0.0001f)
-                towardFront = Vector3.back;
-            target.rotation = Quaternion.LookRotation(-towardFront.normalized, Vector3.up);
+            Vector3 towardReader = FrontAnchor() - target.position;
+            towardReader.y = 0f;
+            if (towardReader.sqrMagnitude < 0.0001f)
+                towardReader = Vector3.back;
+            target.rotation = Quaternion.LookRotation(-towardReader.normalized, Vector3.up);
         }
     }
 }

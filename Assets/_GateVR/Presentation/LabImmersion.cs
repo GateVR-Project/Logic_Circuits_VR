@@ -11,6 +11,7 @@ namespace GateVR.Presentation
     {
         [SerializeField] private PracticeBoardController board;
         [SerializeField] private float snapDistance = 0.4f;
+        [SerializeField] private bool grabDiagnostics = true;
 
         private static readonly GateType[] Types =
         {
@@ -67,9 +68,13 @@ namespace GateVR.Presentation
 
         private void RefreshBoards(Transform tray)
         {
+            FaceTrayTexts(tray);
             InventoryToken[] tokens = tray.GetComponentsInChildren<InventoryToken>(true);
             for (int i = 0; i < tokens.Length; i++)
+            {
                 tokens[i].Configure(board, tokens[i].Type, snapDistance);
+                tokens[i].SetGrabDiagnostics(grabDiagnostics);
+            }
         }
 
         private static void DeactivateDemoCube()
@@ -117,6 +122,7 @@ namespace GateVR.Presentation
                 sideCollider.enabled = false;
 
             CreateTrayTitle(tray.transform, sideThickness, sideDepth);
+            FaceInventoryText(tray.transform.Find("TituloInventario"));
             float pieceY = sideThickness * 0.5f + 0.035f;
             bool grabReady = FindAnyObjectByType<GrabInteractor>() != null;
             for (int i = 0; i < Types.Length; i++)
@@ -139,16 +145,55 @@ namespace GateVR.Presentation
         {
             var titleObject = new GameObject("TituloInventario");
             titleObject.transform.SetParent(parent, false);
-            titleObject.transform.localPosition = new Vector3(0f, sideThickness * 0.5f + 0.09f, -sideDepth * 0.5f + 0.04f);
+            titleObject.transform.localPosition = new Vector3(0f, sideThickness * 0.5f + 0.02f, -sideDepth * 0.5f + 0.015f);
+            titleObject.transform.localRotation = Quaternion.identity;
+            titleObject.transform.localScale = Vector3.one;
             TextMesh title = titleObject.AddComponent<TextMesh>();
             AssignFont(title);
             title.text = "Inventario de compuertas";
-            title.characterSize = 0.01f;
+            title.characterSize = 0.008f;
             title.anchor = TextAnchor.MiddleCenter;
             title.alignment = TextAlignment.Center;
             title.color = new Color(0.95f, 0.93f, 0.86f);
             title.fontSize = 48;
-            LabFrame.FaceTextMesh(titleObject.transform);
+        }
+
+        private static void FaceTrayTexts(Transform tray)
+        {
+            if (tray == null)
+                return;
+
+            FaceInventoryText(tray.Find("TituloInventario"));
+            Transform[] children = tray.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < children.Length; i++)
+            {
+                if (children[i] != null && children[i].name == "Etiqueta")
+                    FaceInventoryText(children[i]);
+            }
+        }
+
+        private static void FaceInventoryText(Transform label)
+        {
+            if (label == null)
+                return;
+
+            Transform cursor = label;
+            while (cursor != null)
+            {
+                Vector3 scale = cursor.localScale;
+                if (scale.x < 0f || scale.y < 0f || scale.z < 0f)
+                {
+                    Debug.LogWarning(
+                        "GateVR: " + cursor.name + " tiene escala negativa. El texto no se gira 180° para compensarla.",
+                        cursor);
+                    break;
+                }
+
+                cursor = cursor.parent;
+            }
+
+            label.localScale = Vector3.one;
+            LabFrame.FaceTextMesh(label);
         }
 
         private void CreatePiece(Transform parent, GateType type, Vector3 localPosition, bool grabReady)
@@ -187,10 +232,11 @@ namespace GateVR.Presentation
             label.alignment = TextAlignment.Center;
             label.color = Color.white;
             label.fontSize = 48;
-            LabFrame.FaceTextMesh(labelObject.transform);
+            FaceInventoryText(labelObject.transform);
 
             var token = piece.AddComponent<InventoryToken>();
             token.Configure(board, type, snapDistance);
+            token.SetGrabDiagnostics(grabDiagnostics);
             VrPointerBinding.BindSelect(piece, token.SelectWithRay);
             if (grabReady)
                 token.EnableGrab();
@@ -288,6 +334,7 @@ namespace GateVR.Presentation
             get { return _type; }
         }
         private float _snapDistance;
+        private bool _grabDiagnostics;
         private Vector3 _homeLocal;
         private Quaternion _homeLocalRotation;
         private GateView _highlighted;
@@ -300,6 +347,11 @@ namespace GateVR.Presentation
             _snapDistance = snapDistance < 0.15f ? 0.15f : snapDistance;
             _homeLocal = transform.localPosition;
             _homeLocalRotation = transform.localRotation;
+        }
+
+        public void SetGrabDiagnostics(bool enabled)
+        {
+            _grabDiagnostics = enabled;
         }
 
         public void SetCue(bool active)
@@ -370,6 +422,7 @@ namespace GateVR.Presentation
             if (pointerEvent.Type == PointerEventType.Select)
             {
                 _grabbing = true;
+                LogGrab("agarre iniciado de " + _type + ".");
                 if (_board != null)
                     _board.RecordImmersion(GateVR.Application.SessionEventType.GateGrabbed, _type.ToString());
                 return;
@@ -385,19 +438,42 @@ namespace GateVR.Presentation
                 return;
 
             _grabbing = false;
-            GateView station = NearestStation(transform.position);
+            Vector3 releasePosition = transform.position;
+            GateView station = NearestStation(releasePosition);
+            GateView closest;
+            float closestDistance = ClosestDistance(releasePosition, out closest);
             ClearHighlight();
+            LogGrab(
+                "liberación de " + _type
+                + ". Estación dentro del umbral="
+                + (station != null ? station.StationCaption + " (" + station.Type + ")" : "ninguna")
+                + ". Más cercana="
+                + (closest != null ? closest.StationCaption + " a " + closestDistance.ToString("0.00") + " m" : "ninguna")
+                + ". Umbral=" + _snapDistance.ToString("0.00") + " m.");
             if (_board != null)
                 _board.RecordImmersion(GateVR.Application.SessionEventType.GateReleased, _type.ToString());
 
             if (station != null && _board != null)
             {
+                GateType previous = station.Type;
                 _board.FocusStation(station);
                 _board.ApplyTrayGate(_type);
                 _board.RecordImmersion(GateVR.Application.SessionEventType.GateSnapped, _type + " -> " + station.StationCaption);
+                LogGrab("cambio efectivo en " + station.StationCaption + ": " + previous + " -> " + station.Type + ".");
+            }
+            else
+            {
+                LogGrab("sin cambio de circuito.");
             }
 
             ReturnHome();
+            LogGrab("retorno al inventario de " + _type + ".");
+        }
+
+        private void LogGrab(string message)
+        {
+            if (_grabDiagnostics)
+                Debug.Log("GateVR agarre: " + message, this);
         }
 
         private void ReturnHome()
@@ -459,6 +535,31 @@ namespace GateVR.Presentation
             }
 
             return nearest;
+        }
+
+        private float ClosestDistance(Vector3 position, out GateView closest)
+        {
+            closest = null;
+            GateView[] stations = FindObjectsByType<GateView>(FindObjectsInactive.Exclude);
+            float best = float.MaxValue;
+            for (int i = 0; i < stations.Length; i++)
+            {
+                GateView station = stations[i];
+                if (station == null || !station.gameObject.activeInHierarchy)
+                    continue;
+
+                if (station.transform.IsChildOf(transform.root) && transform.root.name == "GateVR_Tray")
+                    continue;
+
+                float distance = Vector3.Distance(station.transform.position, position);
+                if (distance >= best)
+                    continue;
+
+                best = distance;
+                closest = station;
+            }
+
+            return closest == null ? -1f : best;
         }
     }
 }
