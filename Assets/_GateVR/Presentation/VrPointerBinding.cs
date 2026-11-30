@@ -99,15 +99,36 @@ namespace GateVR.Presentation
             if (wrapper == null || !_listened.Add(wrapper))
                 return;
 
-            if (wrapper.WhenSelect == null)
-            {
-                FieldInfo field = typeof(InteractableUnityEventWrapper).GetField(
-                    "_whenSelect",
-                    BindingFlags.Instance | BindingFlags.NonPublic);
-                field.SetValue(wrapper, new UnityEvent());
-            }
+            EnsureEvents(wrapper);
+            if (wrapper.WhenSelect != null)
+                wrapper.WhenSelect.AddListener(action);
+        }
 
-            wrapper.WhenSelect.AddListener(action);
+        /// <summary>
+        /// AddComponent no crea los UnityEvent serializados. El SDK invoca
+        /// _whenInteractorViewAdded y _whenInteractorViewRemoved en cada hover.
+        /// </summary>
+        private static void EnsureEvents(InteractableUnityEventWrapper wrapper)
+        {
+            EnsureEvent(wrapper, "_whenHover");
+            EnsureEvent(wrapper, "_whenUnhover");
+            EnsureEvent(wrapper, "_whenSelect");
+            EnsureEvent(wrapper, "_whenUnselect");
+            EnsureEvent(wrapper, "_whenInteractorViewAdded");
+            EnsureEvent(wrapper, "_whenInteractorViewRemoved");
+            EnsureEvent(wrapper, "_whenSelectingInteractorViewAdded");
+            EnsureEvent(wrapper, "_whenSelectingInteractorViewRemoved");
+        }
+
+        private static void EnsureEvent(InteractableUnityEventWrapper wrapper, string fieldName)
+        {
+            FieldInfo field = typeof(InteractableUnityEventWrapper).GetField(
+                fieldName,
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            if (field == null || field.GetValue(wrapper) != null)
+                return;
+
+            field.SetValue(wrapper, new UnityEvent());
         }
 
         private static RayInteractable EnsureRay(GameObject target)
@@ -139,6 +160,7 @@ namespace GateVR.Presentation
             if (wrapper == null)
                 wrapper = target.AddComponent<InteractableUnityEventWrapper>();
 
+            EnsureEvents(wrapper);
             wrapper.InjectInteractableView(ray);
             return wrapper;
         }

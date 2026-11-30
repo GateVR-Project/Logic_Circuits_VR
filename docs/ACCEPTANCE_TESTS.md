@@ -39,22 +39,22 @@ HU001-1. Dado que el estudiante utiliza el visor Meta Quest y ejecuta la aplicac
 
 HU001-2. Dado que el estudiante se encuentra en la orientación inicial, cuando interactúe con los elementos indicados, entonces el sistema mostrará instrucciones básicas sobre interacción, selección, manipulación y conexión.
 
-La orientación usa el mismo laboratorio, el mismo panel World Space, la misma placa y la misma bandeja. Tiene cuatro pasos y cada uno avanza al detectar su acción:
+La orientación usa el mismo laboratorio. Durante los cuatro pasos el panel oculta la tabla, las tareas y los selectores, y deja el paso, la instrucción y el botón Omitir. Cada paso avanza al detectar su acción:
 
 1. Accionar el interruptor A, resaltado. También vale el B.
-2. Seleccionar una compuerta con el rayo o agarrarla con Grip. La bandeja queda resaltada.
-3. Conectar una salida con una entrada. Se resaltan la salida de A y la entrada A de la estación.
-4. Observar el LED, resaltado si está apagado, y pulsar Comenzar.
+2. Seleccionar una pieza con el gatillo, o agarrarla con Grip. Agarrar no cambia la estación; soltarla sobre una estación sí.
+3. Conectar la salida resaltada con la entrada resaltada.
+4. El sistema arma A → NOT → LED. Al accionar A el LED cambia. Entonces el botón pasa a Comenzar.
 
-Al pulsar Comenzar se borran los cables y los interruptores del ensayo, se cargan de nuevo las tareas de `and-01` y solo entonces se abre el intento de Fundamentos. Hasta ese momento no se registran interruptores, cables, agarres ni comprobaciones. Repetir la orientación cierra el intento abierto sin marcarlo como aprobado y sin contar las acciones del ensayo. El botón queda como Orientación.
+Omitir, en cualquier paso, limpia el ensayo y abre Fundamentos. Comenzar hace lo mismo después del cambio del LED. Hasta entonces no hay intento de práctica. Repetir la orientación cierra el intento abierto sin aprobarlo y sin contar las acciones del ensayo.
 
 Comprobación manual en Meta XR Simulator:
 
 1. Pulsar Play. Deben verse la mesa, la placa, el panel y la bandeja. El panel dice Orientación, paso 1 de 4, y el interruptor A está resaltado.
 2. Accionar A con el rayo. El texto pasa al paso 2 sin pulsar otro botón.
 3. Seleccionar o agarrar una pieza de la bandeja. El texto pasa al paso 3.
-4. Elegir la salida resaltada y después la entrada resaltada. El texto pasa al paso 4 y describe si el LED está encendido o apagado.
-5. Pulsar Comenzar. El circuito queda sin los cables del ensayo y el panel muestra Compuerta AND. El botón pasa a llamarse Orientación.
+4. Elegir la salida resaltada y después la entrada resaltada. El texto pasa al paso 4 y arma A → NOT → LED.
+5. Accionar A y comprobar que el LED cambia. El botón pasa a llamarse Comenzar. Pulsarlo limpia el ensayo y muestra Compuerta AND. Omitir, en un paso anterior, también abre Fundamentos.
 6. Pulsar Orientación. Vuelve el paso 1. Esas acciones no deben aparecer como tareas ni como eventos de la práctica en el JSON.
 
 ## Criterios que las pruebas de consola ya cubren

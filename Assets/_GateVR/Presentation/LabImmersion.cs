@@ -1,4 +1,3 @@
-using System;
 using Oculus.Interaction;
 using UnityEngine;
 
@@ -49,11 +48,12 @@ namespace GateVR.Presentation
         public void Begin()
         {
             RemoveTeleport();
+            DeactivateDemoCube();
             if (board == null)
                 board = FindAnyObjectByType<PracticeBoardController>();
 
             Transform existing = FindNamed("GateVR_Tray");
-            if (existing != null && existing.childCount >= Types.Length)
+            if (existing != null && existing.Find("TituloInventario") != null && existing.childCount >= Types.Length)
             {
                 RefreshBoards(existing);
                 return;
@@ -70,6 +70,13 @@ namespace GateVR.Presentation
             InventoryToken[] tokens = tray.GetComponentsInChildren<InventoryToken>(true);
             for (int i = 0; i < tokens.Length; i++)
                 tokens[i].Configure(board, tokens[i].Type, snapDistance);
+        }
+
+        private static void DeactivateDemoCube()
+        {
+            GameObject demo = GameObject.Find("[BuildingBlock] Cube");
+            if (demo != null)
+                demo.SetActive(false);
         }
 
         private void RemoveTeleport()
@@ -109,16 +116,17 @@ namespace GateVR.Presentation
             if (sideCollider != null)
                 sideCollider.enabled = false;
 
-            float top = sideThickness * 0.5f + 0.08f;
+            CreateTrayTitle(tray.transform, sideThickness, sideDepth);
+            float pieceY = sideThickness * 0.5f + 0.035f;
             bool grabReady = FindAnyObjectByType<GrabInteractor>() != null;
             for (int i = 0; i < Types.Length; i++)
             {
                 int row = i < 4 ? 0 : 1;
                 int column = row == 0 ? i : i - 4;
                 int columns = row == 0 ? 4 : 3;
-                float x = (column - (columns - 1) * 0.5f) * 0.24f;
-                float z = row == 0 ? 0.16f : -0.16f;
-                CreatePiece(tray.transform, Types[i], new Vector3(x, top, z), grabReady);
+                float x = (column - (columns - 1) * 0.5f) * 0.22f;
+                float z = row == 0 ? 0.12f : -0.12f;
+                CreatePiece(tray.transform, Types[i], new Vector3(x, pieceY, z), grabReady);
             }
 
             Debug.Log(
@@ -127,28 +135,55 @@ namespace GateVR.Presentation
                 tray);
         }
 
+        private static void CreateTrayTitle(Transform parent, float sideThickness, float sideDepth)
+        {
+            var titleObject = new GameObject("TituloInventario");
+            titleObject.transform.SetParent(parent, false);
+            titleObject.transform.localPosition = new Vector3(0f, sideThickness * 0.5f + 0.11f, sideDepth * 0.5f - 0.02f);
+            titleObject.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+            TextMesh title = titleObject.AddComponent<TextMesh>();
+            AssignFont(title);
+            title.text = "Inventario de compuertas";
+            title.characterSize = 0.016f;
+            title.anchor = TextAnchor.MiddleCenter;
+            title.alignment = TextAlignment.Center;
+            title.color = new Color(0.95f, 0.93f, 0.86f);
+            title.fontSize = 48;
+        }
+
         private void CreatePiece(Transform parent, GateType type, Vector3 localPosition, bool grabReady)
         {
-            GameObject piece = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            piece.name = "Inventario_" + type;
+            var piece = new GameObject("Inventario_" + type);
             piece.transform.SetParent(parent, false);
             piece.transform.localPosition = localPosition;
-            piece.transform.localScale = new Vector3(0.16f, 0.1f, 0.16f);
-            Tint(piece.GetComponent<Renderer>(), ColorFor(type));
+            piece.transform.localRotation = Quaternion.identity;
+            piece.transform.localScale = Vector3.one;
+
+            GameObject visual = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            visual.name = "Visual";
+            visual.transform.SetParent(piece.transform, false);
+            visual.transform.localPosition = Vector3.zero;
+            visual.transform.localRotation = Quaternion.identity;
+            visual.transform.localScale = new Vector3(0.14f, 0.07f, 0.14f);
+            Collider visualCollider = visual.GetComponent<Collider>();
+            if (visualCollider != null)
+                DestroyImmediate(visualCollider);
+            Tint(visual.GetComponent<Renderer>(), ColorFor(type));
+
+            BoxCollider box = piece.AddComponent<BoxCollider>();
+            box.isTrigger = true;
+            box.size = new Vector3(0.14f, 0.07f, 0.14f);
+            box.center = Vector3.zero;
 
             var labelObject = new GameObject("Etiqueta");
             labelObject.transform.SetParent(piece.transform, false);
-            labelObject.transform.localPosition = new Vector3(0f, 0.9f, 0f);
+            labelObject.transform.localPosition = new Vector3(0f, 0.05f, 0f);
             labelObject.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
-            labelObject.transform.localScale = new Vector3(1f / 0.16f, 1f / 0.1f, 1f / 0.16f);
+            labelObject.transform.localScale = Vector3.one;
             TextMesh label = labelObject.AddComponent<TextMesh>();
-            Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            if (font == null)
-                font = Resources.GetBuiltinResource<Font>("Arial.ttf");
-            if (font != null)
-                label.font = font;
+            AssignFont(label);
             label.text = type.ToString();
-            label.characterSize = 0.045f;
+            label.characterSize = 0.012f;
             label.anchor = TextAnchor.MiddleCenter;
             label.alignment = TextAlignment.Center;
             label.color = Color.white;
@@ -157,20 +192,17 @@ namespace GateVR.Presentation
             var token = piece.AddComponent<InventoryToken>();
             token.Configure(board, type, snapDistance);
             VrPointerBinding.BindSelect(piece, token.SelectWithRay);
-
-            if (!grabReady)
-                return;
-
-            try
-            {
+            if (grabReady)
                 token.EnableGrab();
-            }
-            catch (Exception exception)
-            {
-                Debug.LogWarning(
-                    "GateVR: " + type + " sigue disponible con el rayo. El agarre no quedó listo: " + exception.Message,
-                    piece);
-            }
+        }
+
+        private static void AssignFont(TextMesh label)
+        {
+            Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            if (font == null)
+                font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+            if (font != null)
+                label.font = font;
         }
 
         private static void MeasureTable(out Vector3 center, out Vector3 scale)
@@ -272,7 +304,8 @@ namespace GateVR.Presentation
 
         public void SetCue(bool active)
         {
-            Renderer renderer = GetComponent<Renderer>();
+            Transform visual = transform.Find("Visual");
+            Renderer renderer = visual != null ? visual.GetComponent<Renderer>() : GetComponentInChildren<Renderer>();
             if (renderer == null)
                 return;
 
@@ -314,6 +347,11 @@ namespace GateVR.Presentation
             Grabbable grabbable = GetComponent<Grabbable>();
             if (grabbable == null)
                 grabbable = gameObject.AddComponent<Grabbable>();
+            Collider collider = GetComponent<Collider>();
+            if (collider != null)
+                collider.isTrigger = true;
+
+            grabbable.InjectOptionalTargetTransform(transform);
             grabbable.InjectOptionalOneGrabTransformer(transformer);
             grabbable.InjectOptionalRigidbody(body);
             grabbable.InjectOptionalThrowWhenUnselected(false);

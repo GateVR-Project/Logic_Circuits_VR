@@ -61,6 +61,10 @@ namespace GateVR.Presentation
         private bool _showingWelcome = true;
         private bool _orienting;
         private int _orientationStep;
+        private bool _buildingOrientationCircuit;
+        private bool _orientationCircuitReady;
+        private bool _orientationLedChanged;
+        private bool _orientationLedAtBuild;
         private SessionTrackingService _tracker;
         private readonly Dictionary<string, LessonTaskState> _taskStates = new Dictionary<string, LessonTaskState>();
         private bool _metricsReady;
@@ -634,7 +638,10 @@ namespace GateVR.Presentation
         {
             if (_orienting)
             {
-                CompleteOrientationStep(1);
+                if (_orientationStep <= 1)
+                    CompleteOrientationStep(1);
+                else if (_orientationStep >= 4)
+                    NoteOrientationLed();
                 return;
             }
 
@@ -1358,6 +1365,10 @@ namespace GateVR.Presentation
             _showingWelcome = true;
             _practiceOpen = false;
             _orientationStep = 1;
+            _buildingOrientationCircuit = false;
+            _orientationCircuitReady = false;
+            _orientationLedChanged = false;
+            _orientationLedAtBuild = false;
             if (_tracker != null)
                 _tracker.CloseOpenAttempt();
             _session.SelectExercise("and-01");
@@ -1367,15 +1378,9 @@ namespace GateVR.Presentation
 
         public void BeginPracticeFromWelcome()
         {
-            if (_orienting && _orientationStep >= 4)
-            {
-                FinishOrientation();
-                return;
-            }
-
             if (_orienting)
             {
-                ShowOrientationStep();
+                FinishOrientation();
                 return;
             }
 
@@ -1387,11 +1392,16 @@ namespace GateVR.Presentation
             _orienting = false;
             _showingWelcome = false;
             _orientationStep = 0;
+            _buildingOrientationCircuit = false;
+            _orientationCircuitReady = false;
             ClearOrientationCues();
+            if (_tasks != null)
+                _tasks.SetOrientationChrome(false);
             _session.SelectExercise("and-01");
             _progress.Load(_session.CurrentExercise);
             ConfigureStation(_session.CurrentExercise, true);
             OpenTrackedPractice();
+            RefreshProgressUi();
             SetFeedback(
                 "Fundamentos listo. El circuito de orientación quedó limpio y no entra en las métricas. Pulsa Orientación para repetirla.",
                 hintColor);
@@ -1399,27 +1409,33 @@ namespace GateVR.Presentation
 
         private void ShowOrientationStep()
         {
+            if (_buildingOrientationCircuit)
+                return;
+
             ClearOrientationCues();
+            if (_tasks != null)
+            {
+                _tasks.SetOrientationChrome(true);
+                _tasks.SetModule("Orientación");
+            }
+
             Button begin = Extra("Comenzar");
-            bool lastStep = _orientationStep >= 4;
-            SetButtonLabel(begin, lastStep ? "Comenzar" : "Orientación");
             if (begin != null)
-                begin.gameObject.SetActive(lastStep);
+                begin.gameObject.SetActive(true);
+            SetButtonLabel(begin, _orientationStep >= 4 && _orientationLedChanged ? "Comenzar" : "Omitir");
 
             if (titleText != null)
                 titleText.text = "Orientación";
             if (objectiveText != null)
-                objectiveText.text = "Aprende a interactuar, seleccionar, manipular y conectar antes de la primera práctica.";
+                objectiveText.text = "Paso " + Mathf.Clamp(_orientationStep, 1, 4) + " de 4. Omitir abre Fundamentos sin guardar este ensayo.";
             if (conditionText != null)
                 conditionText.text = "Paso " + Mathf.Clamp(_orientationStep, 1, 4) + " de 4";
-            if (_tasks != null)
-                _tasks.SetModule("Orientación");
 
             if (_orientationStep <= 1)
             {
                 if (switchA != null)
                     switchA.SetTutorialCue(true);
-                SetFeedback("Paso 1 de 4. Interacción: apunta al interruptor A, el resaltado, y pulsa el gatillo para accionarlo.", hintColor);
+                SetFeedback("Interacción: apunta al interruptor A resaltado y pulsa el gatillo del control.", hintColor);
                 return;
             }
 
@@ -1428,23 +1444,102 @@ namespace GateVR.Presentation
                 LabImmersion immersion = FindAnyObjectByType<LabImmersion>();
                 if (immersion != null)
                     immersion.SetInventoryCue(true);
-                SetFeedback("Paso 2 de 4. Selección y manipulación: elige una compuerta resaltada de la bandeja con el rayo, o agárrala con Grip.", hintColor);
+                SetFeedback(
+                    "Selección: apunta a una pieza resaltada y pulsa el gatillo. "
+                    + "Agarre: acerca el control y mantén Grip para moverla. Soltarla sobre una estación cambia la compuerta; el gatillo no hace falta para agarrar.",
+                    hintColor);
                 return;
             }
 
             if (_orientationStep == 3)
             {
                 SetPinCue(true);
-                SetFeedback("Paso 3 de 4. Conexión: elige la salida resaltada y después la entrada resaltada.", hintColor);
+                SetFeedback("Conexión: elige con el gatillo la salida resaltada y después la entrada resaltada.", hintColor);
                 return;
             }
 
+            if (!_orientationCircuitReady)
+            {
+                _buildingOrientationCircuit = true;
+                BuildTrainingCircuit();
+                _buildingOrientationCircuit = false;
+                _orientationCircuitReady = true;
+            }
+
+            if (switchA != null)
+                switchA.SetTutorialCue(true);
             if (led != null)
                 led.SetTutorialCue(true);
-            string result = led != null && led.Node != null && led.Node.IsLit
-                ? "El LED está encendido."
-                : "El LED está apagado.";
-            SetFeedback("Paso 4 de 4. " + result + " Esa es la señal del circuito. Pulsa Comenzar para abrir Fundamentos.", hintColor);
+            if (_orientationLedChanged)
+            {
+                SetFeedback("El LED cambió de estado. Pulsa Comenzar para limpiar el ensayo y abrir Fundamentos.", hintColor);
+                return;
+            }
+
+            string state = _orientationLedAtBuild ? "encendido" : "apagado";
+            SetFeedback("Circuito de ensayo: A entra a NOT y NOT alimenta el LED. Ahora el LED está " + state + ". Acciona A y observa el cambio.", hintColor);
+        }
+
+        private void BuildTrainingCircuit()
+        {
+            GateView gate = _focused != null ? _focused : activeGate;
+            if (gate == null)
+            {
+                Debug.LogWarning("GateVR: la orientación no encuentra la estación para el circuito de ensayo.");
+                return;
+            }
+
+            _focused = gate;
+            ApplyGate(GateType.NOT, false);
+            if (connector != null)
+                connector.ClearAllWires();
+
+            OutputPinView switchOutput = switchA != null ? switchA.GetComponentInChildren<OutputPinView>(true) : null;
+            InputPinView gateInput = FirstInput(gate);
+            OutputPinView gateOutput = gate.GetComponentInChildren<OutputPinView>(true);
+            InputPinView ledInput = led != null ? led.GetComponentInChildren<InputPinView>(true) : null;
+            bool first = connector != null && connector.TryWire(switchOutput, gateInput);
+            bool second = connector != null && connector.TryWire(gateOutput, ledInput);
+            if (!first || !second)
+            {
+                Debug.LogWarning(
+                    "GateVR: el circuito de ensayo no quedó completo. A→NOT=" + first + ", NOT→LED=" + second + ".");
+            }
+
+            if (led != null && led.Node != null)
+                led.Node.Resample();
+            if (led != null)
+                led.RefreshVisual();
+            _orientationLedAtBuild = led != null && led.Node != null && led.Node.IsLit;
+        }
+
+        private static InputPinView FirstInput(GateView gate)
+        {
+            if (gate == null)
+                return null;
+
+            InputPinView[] inputs = gate.GetComponentsInChildren<InputPinView>(true);
+            for (int i = 0; i < inputs.Length; i++)
+            {
+                if (inputs[i] != null && !inputs[i].IsLedInput && !inputs[i].IsPortB)
+                    return inputs[i];
+            }
+
+            return null;
+        }
+
+        private void NoteOrientationLed()
+        {
+            if (!_orientationCircuitReady || led == null || led.Node == null)
+                return;
+
+            led.Node.Resample();
+            led.RefreshVisual();
+            if (led.Node.IsLit == _orientationLedAtBuild)
+                return;
+
+            _orientationLedChanged = true;
+            ShowOrientationStep();
         }
 
         private void CompleteOrientationStep(int step)

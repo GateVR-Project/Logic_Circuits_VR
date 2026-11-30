@@ -324,6 +324,25 @@ namespace GateVR.Presentation
             Resize(_taskCount);
         }
 
+        public void SetOrientationChrome(bool orientation)
+        {
+            SetNamedActive("FilaSubmodulos", !orientation);
+            SetNamedActive("Txt_Truth", !orientation);
+            SetNamedActive("SeccionTareas", !orientation);
+            SetNamedActive("FilaLeccion", !orientation);
+            SetNamedActive("Txt_GateSelector", !orientation);
+            SetNamedActive("FilaCompuertas", !orientation);
+            SetNamedActive("FilaCompuertasExtra", !orientation);
+
+            foreach (KeyValuePair<string, Button> pair in _extraButtons)
+            {
+                if (pair.Value == null || pair.Key == "Comenzar")
+                    continue;
+
+                pair.Value.gameObject.SetActive(!orientation);
+            }
+        }
+
         public void SetModule(string moduleName)
         {
             if (_moduleText != null)
@@ -725,6 +744,19 @@ namespace GateVR.Presentation
             rect.pivot = new Vector2(0.5f, 0.5f);
         }
 
+        private void SetNamedActive(string name, bool active)
+        {
+            if (_canvas == null)
+                return;
+
+            Transform[] transforms = _canvas.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < transforms.Length; i++)
+            {
+                if (transforms[i] != null && transforms[i].name == name)
+                    transforms[i].gameObject.SetActive(active);
+            }
+        }
+
         private static void DestroyIfPresent(Transform parent, string name)
         {
             Transform child = parent.Find(name);
@@ -736,10 +768,6 @@ namespace GateVR.Presentation
 
         private static Sprite UiSprite()
         {
-            if (_sprite != null)
-                return _sprite;
-
-            _sprite = Resources.GetBuiltinResource<Sprite>("UI/Skin/UISprite.psd");
             if (_sprite != null)
                 return _sprite;
 
