@@ -426,23 +426,17 @@ namespace GateVR.Presentation
             if (_anchored || _canvas == null)
                 return;
 
-            const float tableRightEdge = 1f;
-            const float sideClearance = 0.16f;
+            LabFrame.Table table;
+            LabFrame.TryMeasure(out table);
+            const float boardHalfWidth = 0.78f;
             float width = Width * 0.00115f;
-            Vector3 position = new Vector3(tableRightEdge + sideClearance + width * 0.5f, 1.32f, -0.02f);
+            Vector3 position = new Vector3(
+                table.Center.x + boardHalfWidth + 0.06f + width * 0.5f,
+                table.Top + 0.42f,
+                table.Center.z);
             _canvas.position = position;
-            _canvas.rotation = Quaternion.LookRotation(FacingYaw(position), Vector3.up);
+            LabFrame.FaceText(_canvas);
             _anchored = true;
-        }
-
-        private static Vector3 FacingYaw(Vector3 panelPosition)
-        {
-            Vector3 initialUser = new Vector3(0f, 2f, -0.65f);
-            Vector3 away = panelPosition - initialUser;
-            away.y = 0f;
-            if (away.sqrMagnitude < 0.0001f)
-                return Vector3.right;
-            return away.normalized;
         }
 
         private GameObject CreateRow(TaskStatus task)

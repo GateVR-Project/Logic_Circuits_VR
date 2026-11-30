@@ -59,8 +59,18 @@ namespace GateVR.Presentation
         private bool _configuring;
         private bool _practiceOpen;
         private bool _showingWelcome = true;
-        private bool _orienting;
-        private int _orientationStep;
+        private enum OrientationPhase
+        {
+            NotStarted = 0,
+            Switch = 1,
+            Gate = 2,
+            Wire = 3,
+            Observe = 4,
+            Finished = 5
+        }
+
+        private OrientationPhase _phase;
+        private int _orientationFinishedFrame = -1;
         private bool _buildingOrientationCircuit;
         private bool _orientationCircuitReady;
         private bool _orientationLedChanged;
@@ -143,17 +153,28 @@ namespace GateVR.Presentation
             ListenExtra("Elegir", SelectListedExercise);
 
             if (switchA != null)
+            {
+                switchA.Interacted -= OnSwitchA;
                 switchA.Interacted += OnSwitchA;
+            }
 
             if (switchB != null)
+            {
+                switchB.Interacted -= OnSwitchB;
                 switchB.Interacted += OnSwitchB;
+            }
 
             if (connector != null)
             {
+                connector.WiringChanged -= OnWiringChanged;
                 connector.WiringChanged += OnWiringChanged;
+                connector.ConnectionAccepted -= OnConnectionAccepted;
                 connector.ConnectionAccepted += OnConnectionAccepted;
+                connector.ConnectionRejected -= OnConnectionRejected;
                 connector.ConnectionRejected += OnConnectionRejected;
+                connector.SelectionCancelled -= OnSelectionCancelled;
                 connector.SelectionCancelled += OnSelectionCancelled;
+                connector.WireRemoved -= OnWireRemoved;
                 connector.WireRemoved += OnWireRemoved;
             }
         }
@@ -207,8 +228,20 @@ namespace GateVR.Presentation
             }
         }
 
+        private bool IsOrienting
+        {
+            get
+            {
+                return _phase == OrientationPhase.Switch
+                    || _phase == OrientationPhase.Gate
+                    || _phase == OrientationPhase.Wire
+                    || _phase == OrientationPhase.Observe;
+            }
+        }
+
         private void Start()
         {
+            LabSpawn.Ensure();
             ShowCurrentExercise();
             ConfigureStation(_session.CurrentExercise);
             HighlightSelectedGate();
@@ -307,7 +340,7 @@ namespace GateVR.Presentation
 
         public void RecordImmersion(SessionEventType type, string detail)
         {
-            if (_orienting)
+            if (IsOrienting)
             {
                 if (type == SessionEventType.GateGrabbed)
                     CompleteOrientationStep(2);
@@ -430,8 +463,9 @@ namespace GateVR.Presentation
 
         public void ResetPractice()
         {
-            if (_orienting)
+            if (IsOrienting)
             {
+                _phase = OrientationPhase.NotStarted;
                 BeginOrientation();
                 return;
             }
@@ -571,7 +605,7 @@ namespace GateVR.Presentation
             RefreshViews();
             if (studentChoice && target.Node != null)
             {
-                if (_orienting)
+                if (IsOrienting)
                     CompleteOrientationStep(2);
                 else
                 {
@@ -636,11 +670,11 @@ namespace GateVR.Presentation
 
         private void NoteStudentSwitch(string port)
         {
-            if (_orienting)
+            if (IsOrienting)
             {
-                if (_orientationStep <= 1)
+                if (_phase == OrientationPhase.Switch)
                     CompleteOrientationStep(1);
-                else if (_orientationStep >= 4)
+                else if (_phase == OrientationPhase.Observe)
                     NoteOrientationLed();
                 return;
             }
@@ -679,7 +713,7 @@ namespace GateVR.Presentation
                 return;
 
             var structure = _session.InspectStructure(nodeA, nodeB, station, bulb);
-            if (!_orienting)
+            if (!IsOrienting)
                 _progress.NoteWiring(structure.IsValid);
         }
 
@@ -702,7 +736,7 @@ namespace GateVR.Presentation
 
         private void ShowCurrentExercise()
         {
-            if (_orienting)
+            if (IsOrienting)
             {
                 ShowOrientationStep();
                 return;
@@ -1361,10 +1395,22 @@ namespace GateVR.Presentation
 
         public void BeginOrientation()
         {
-            _orienting = true;
+            if (IsOrienting)
+            {
+                LogOrientation("ya activa en " + _phase + "; no se reinicia sola");
+                return;
+            }
+
+            if (_phase == OrientationPhase.Finished && Time.frameCount == _orientationFinishedFrame)
+            {
+                LogOrientation("ignorada: este frame ya cerró la orientación");
+                return;
+            }
+
+            LogOrientation((_phase == OrientationPhase.Finished ? "repetición pedida" : "inicio") + " -> Switch");
+            _phase = OrientationPhase.Switch;
             _showingWelcome = true;
             _practiceOpen = false;
-            _orientationStep = 1;
             _buildingOrientationCircuit = false;
             _orientationCircuitReady = false;
             _orientationLedChanged = false;
@@ -1378,7 +1424,7 @@ namespace GateVR.Presentation
 
         public void BeginPracticeFromWelcome()
         {
-            if (_orienting)
+            if (IsOrienting)
             {
                 FinishOrientation();
                 return;
@@ -1389,9 +1435,16 @@ namespace GateVR.Presentation
 
         private void FinishOrientation()
         {
-            _orienting = false;
+            if (_phase == OrientationPhase.Finished || _phase == OrientationPhase.NotStarted)
+            {
+                LogOrientation("finalización sin efecto desde " + _phase);
+                return;
+            }
+
+            LogOrientation(_phase + " -> Finished");
+            _phase = OrientationPhase.Finished;
+            _orientationFinishedFrame = Time.frameCount;
             _showingWelcome = false;
-            _orientationStep = 0;
             _buildingOrientationCircuit = false;
             _orientationCircuitReady = false;
             ClearOrientationCues();
@@ -1422,16 +1475,17 @@ namespace GateVR.Presentation
             Button begin = Extra("Comenzar");
             if (begin != null)
                 begin.gameObject.SetActive(true);
-            SetButtonLabel(begin, _orientationStep >= 4 && _orientationLedChanged ? "Comenzar" : "Omitir");
+            int step = (int)_phase;
+            SetButtonLabel(begin, _phase == OrientationPhase.Observe && _orientationLedChanged ? "Comenzar" : "Omitir");
 
             if (titleText != null)
                 titleText.text = "Orientación";
             if (objectiveText != null)
-                objectiveText.text = "Paso " + Mathf.Clamp(_orientationStep, 1, 4) + " de 4. Omitir abre Fundamentos sin guardar este ensayo.";
+                objectiveText.text = "Paso " + step + " de 4. Omitir abre Fundamentos sin guardar este ensayo.";
             if (conditionText != null)
-                conditionText.text = "Paso " + Mathf.Clamp(_orientationStep, 1, 4) + " de 4";
+                conditionText.text = "Paso " + step + " de 4";
 
-            if (_orientationStep <= 1)
+            if (_phase == OrientationPhase.Switch)
             {
                 if (switchA != null)
                     switchA.SetTutorialCue(true);
@@ -1439,7 +1493,7 @@ namespace GateVR.Presentation
                 return;
             }
 
-            if (_orientationStep == 2)
+            if (_phase == OrientationPhase.Gate)
             {
                 LabImmersion immersion = FindAnyObjectByType<LabImmersion>();
                 if (immersion != null)
@@ -1451,7 +1505,7 @@ namespace GateVR.Presentation
                 return;
             }
 
-            if (_orientationStep == 3)
+            if (_phase == OrientationPhase.Wire)
             {
                 SetPinCue(true);
                 SetFeedback("Conexión: elige con el gatillo la salida resaltada y después la entrada resaltada.", hintColor);
@@ -1544,16 +1598,40 @@ namespace GateVR.Presentation
 
         private void CompleteOrientationStep(int step)
         {
-            if (!_orienting || _orientationStep != step)
+            OrientationPhase expected = step == 1
+                ? OrientationPhase.Switch
+                : step == 2
+                    ? OrientationPhase.Gate
+                    : step == 3
+                        ? OrientationPhase.Wire
+                        : OrientationPhase.NotStarted;
+            OrientationPhase next = step == 1
+                ? OrientationPhase.Gate
+                : step == 2
+                    ? OrientationPhase.Wire
+                    : step == 3
+                        ? OrientationPhase.Observe
+                        : OrientationPhase.NotStarted;
+            if (_phase != expected)
+            {
+                LogOrientation("evento del paso " + step + " ignorado en " + _phase);
                 return;
+            }
 
-            _orientationStep++;
+            LogOrientation(expected + " -> " + next);
+            _phase = next;
             ShowOrientationStep();
+        }
+
+        private void LogOrientation(string message)
+        {
+            if (diagnosticLogging)
+                Debug.Log("GateVR orientación: " + message, this);
         }
 
         private bool OrientationInProgress()
         {
-            if (!_orienting)
+            if (!IsOrienting)
                 return false;
 
             ShowOrientationStep();
@@ -1654,7 +1732,7 @@ namespace GateVR.Presentation
 
         private void OnConnectionAccepted(string detail)
         {
-            if (_orienting)
+            if (IsOrienting)
             {
                 CompleteOrientationStep(3);
                 return;
@@ -1666,7 +1744,7 @@ namespace GateVR.Presentation
 
         private void OnConnectionRejected(string detail)
         {
-            if (_orienting)
+            if (IsOrienting)
                 return;
 
             if (_practiceOpen && !_configuring && _tracker != null)
@@ -1675,7 +1753,7 @@ namespace GateVR.Presentation
 
         private void OnSelectionCancelled()
         {
-            if (_orienting)
+            if (IsOrienting)
                 return;
 
             if (_practiceOpen && !_configuring && _tracker != null)
@@ -1684,7 +1762,7 @@ namespace GateVR.Presentation
 
         private void OnWireRemoved(string detail)
         {
-            if (_orienting)
+            if (IsOrienting)
                 return;
 
             if (_practiceOpen && !_configuring && _tracker != null)
@@ -1699,8 +1777,11 @@ namespace GateVR.Presentation
         private void ListenExtra(string name, UnityEngine.Events.UnityAction action)
         {
             Button button = Extra(name);
-            if (button != null)
-                button.onClick.AddListener(action);
+            if (button == null)
+                return;
+
+            button.onClick.RemoveListener(action);
+            button.onClick.AddListener(action);
         }
 
         private void SilenceExtra(string name, UnityEngine.Events.UnityAction action)

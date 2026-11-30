@@ -285,13 +285,7 @@ namespace GateVR.Presentation
 
         private static void OrientLabel(Transform plate)
         {
-            Vector3 user = new Vector3(0f, 2f, -0.65f);
-            Vector3 towardUser = user - plate.position;
-            towardUser.y = 0f;
-            if (towardUser.sqrMagnitude < 0.0001f)
-                towardUser = Vector3.back;
-
-            plate.rotation = Quaternion.LookRotation(-towardUser.normalized, Vector3.up);
+            LabFrame.FaceText(plate);
         }
 
         private void TintHousing(Color color)

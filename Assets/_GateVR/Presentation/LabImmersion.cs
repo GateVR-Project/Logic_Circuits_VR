@@ -139,16 +139,16 @@ namespace GateVR.Presentation
         {
             var titleObject = new GameObject("TituloInventario");
             titleObject.transform.SetParent(parent, false);
-            titleObject.transform.localPosition = new Vector3(0f, sideThickness * 0.5f + 0.11f, sideDepth * 0.5f - 0.02f);
-            titleObject.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+            titleObject.transform.localPosition = new Vector3(0f, sideThickness * 0.5f + 0.09f, -sideDepth * 0.5f + 0.04f);
             TextMesh title = titleObject.AddComponent<TextMesh>();
             AssignFont(title);
             title.text = "Inventario de compuertas";
-            title.characterSize = 0.016f;
+            title.characterSize = 0.01f;
             title.anchor = TextAnchor.MiddleCenter;
             title.alignment = TextAlignment.Center;
             title.color = new Color(0.95f, 0.93f, 0.86f);
             title.fontSize = 48;
+            LabFrame.FaceTextMesh(titleObject.transform);
         }
 
         private void CreatePiece(Transform parent, GateType type, Vector3 localPosition, bool grabReady)
@@ -178,7 +178,6 @@ namespace GateVR.Presentation
             var labelObject = new GameObject("Etiqueta");
             labelObject.transform.SetParent(piece.transform, false);
             labelObject.transform.localPosition = new Vector3(0f, 0.05f, 0f);
-            labelObject.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
             labelObject.transform.localScale = Vector3.one;
             TextMesh label = labelObject.AddComponent<TextMesh>();
             AssignFont(label);
@@ -188,6 +187,7 @@ namespace GateVR.Presentation
             label.alignment = TextAlignment.Center;
             label.color = Color.white;
             label.fontSize = 48;
+            LabFrame.FaceTextMesh(labelObject.transform);
 
             var token = piece.AddComponent<InventoryToken>();
             token.Configure(board, type, snapDistance);
